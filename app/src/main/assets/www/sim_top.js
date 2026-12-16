@@ -43,8 +43,8 @@ function createTopSim(W, H, seedVal) {
   var S = {
     top: true, W: W, H: H, g: g, lf: lf, ax: ax, ov: ov, ol: ol, ents: [], tribes: [], parts: [], bolts: [], pend: [], blasts: [], plumes: [], drops: [],
     weather: { rain: 0, acid: 0, snow: 0 }, tornados: [], holes: [], quake: null,
-    flash: 0, shake: 0, maxEnts: 240, count: [0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
-    cap: { sheep: 40, wolf: 8, fish: 30 }, rnd: rnd, stats: { born: 0, died: 0, houses: 0, causes: {} }
+    flash: 0, shake: 0, maxEnts: Math.min(480, Math.round(240 * Math.max(1, (W * H) / (130 * 208)))), count: [0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
+    cap: { sheep: Math.round(40 * Math.max(1, (W * H) / (130 * 208))), wolf: Math.round(8 * Math.max(1, (W * H) / (130 * 208))), fish: Math.round(30 * Math.max(1, (W * H) / (130 * 208))) }, rnd: rnd, stats: { born: 0, died: 0, houses: 0, causes: {} }
   };
   Object.defineProperty(S, 'frame', { get: function () { return frame; } });
   S.MAPS = TOP_MAPS;
@@ -913,7 +913,7 @@ function createTopSim(W, H, seedVal) {
     var C = MAPCFG[map] || MAPCFG.archipelago;
     if (!MAPCFG[map]) map = 'archipelago';
     S.clear();
-    var i, x, y;
+    var i, x, y, MA = Math.max(1, (W * H) / (130 * 208));
     for (i = 0; i < NZ.length; i++) NZ[i] = rnd();
     var ox = rnd() * 50, oy = rnd() * 50, h = new Float32Array(NC), ridge = new Float32Array(NC), pat = new Float32Array(NC);
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
@@ -926,8 +926,8 @@ function createTopSim(W, H, seedVal) {
     var Q = quantiles(h);
     var qW = C.wf > 0 ? Q(C.wf) : -1e9, qB = C.wf > 0 ? Q(C.wf + C.bf) : -1e9, qM = C.mf > 0 ? Q(1 - C.mf) : 1e9, qS = C.sf > 0 ? Q(1 - C.sf) : 1e9;
     var qP = Q(0.5);
-    var vc = null;
-    if (C.vol) vc = { x: Math.floor(W * (0.35 + rnd() * 0.3)), y: Math.floor(H * (0.35 + rnd() * 0.3)) };
+    var vcs = [];
+    if (C.vol) { var nvc = Math.max(1, Math.round(MA / 2)); for (i = 0; i < nvc; i++) vcs.push({ x: Math.floor(W * (0.2 + 0.6 * rnd())), y: Math.floor(H * (0.2 + 0.6 * rnd())) }); }
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
       i = y * W + x;
       var hh = h[i], e;
@@ -939,15 +939,18 @@ function createTopSim(W, H, seedVal) {
       if (C.river && ridge[i] < 0.018 && e !== STONE) e = WATER;
       else if (C.river && ridge[i] < 0.03 && e !== STONE && e !== WATER) e = SAND;
       if (C.vol) {
-        var vd = Math.sqrt((x - vc.x) * (x - vc.x) + (y - vc.y) * (y - vc.y));
-        if (vd < 6) { e = LAVA; }
-        else if (vd < 15 + (pat[i] - 0.5) * 12) e = STONE;
-        else if (vd < 24 && pat[i] > 0.5 && e !== WATER) e = ASH;
+        for (var vq = 0; vq < vcs.length; vq++) {
+          var vd = Math.sqrt((x - vcs[vq].x) * (x - vcs[vq].x) + (y - vcs[vq].y) * (y - vcs[vq].y));
+          if (vd < 6) { e = LAVA; break; }
+          else if (vd < 15 + (pat[i] - 0.5) * 12) { e = STONE; break; }
+          else if (vd < 24 && pat[i] > 0.5 && e !== WATER) e = ASH;
+        }
       }
       g[i] = e;
       if (e === LAVA) { lf[i] = 0; ax[i] = 1; }
     }
-    if (C.vol) { // lavni tokovi iz kraterja
+    if (C.vol) for (var vk = 0; vk < vcs.length; vk++) { // lavni tokovi iz kraterja
+      var vc = vcs[vk];
       for (var st = 0; st < 5; st++) {
         var an0 = rnd() * 6.2832, px0 = vc.x + Math.cos(an0) * 6, py0 = vc.y + Math.sin(an0) * 6, len = 18 + rint(26);
         for (var ln = 0; ln < len; ln++) {
@@ -959,7 +962,7 @@ function createTopSim(W, H, seedVal) {
       }
     }
     if (C.oasis) { // oaze: jezerca z zelenjem
-      for (var o = 0; o < 3; o++) {
+      for (var o = 0, no = Math.round(3 * MA); o < no; o++) {
         var cx = 12 + rint(W - 24), cy = 12 + rint(H - 24), rr = 3 + rint(3);
         for (y = cy - rr - 4; y <= cy + rr + 4; y++) for (x = cx - rr - 4; x <= cx + rr + 4; x++) {
           if (!inb(x, y)) continue;
@@ -997,10 +1000,11 @@ function createTopSim(W, H, seedVal) {
       return null;
     }
     var k, sp;
-    for (k = 0; k < C.sheep; k++) { sp = landSpot(function (t) { return t === GRASS || t === SNOW || t === SAND; }); if (sp) addEnt(SHEEP, sp[0], sp[1]); }
-    for (k = 0; k < C.wolf; k++) { sp = landSpot(function (t) { return t === GRASS || t === SNOW || t === SAND || t === ASH; }); if (sp) addEnt(WOLF, sp[0], sp[1]); }
-    for (k = 0; k < C.fish; k++) { sp = landSpot(function (t) { return t === WATER; }); if (sp) addEnt(FISH, sp[0], sp[1]); }
-    if (map === 'volcano') for (k = 0; k < 3; k++) { sp = landSpot(function (t) { return t === STONE; }); if (sp) { var de = addEnt(DWARF, sp[0], sp[1]); } }
+    var sc = Math.round;
+    for (k = 0; k < sc(C.sheep * MA); k++) { sp = landSpot(function (t) { return t === GRASS || t === SNOW || t === SAND; }); if (sp) addEnt(SHEEP, sp[0], sp[1]); }
+    for (k = 0; k < sc(C.wolf * MA); k++) { sp = landSpot(function (t) { return t === GRASS || t === SNOW || t === SAND || t === ASH; }); if (sp) addEnt(WOLF, sp[0], sp[1]); }
+    for (k = 0; k < sc(C.fish * MA); k++) { sp = landSpot(function (t) { return t === WATER; }); if (sp) addEnt(FISH, sp[0], sp[1]); }
+    if (map === 'volcano') for (k = 0; k < Math.round(3 * MA); k++) { sp = landSpot(function (t) { return t === STONE; }); if (sp) { var de = addEnt(DWARF, sp[0], sp[1]); } }
     S.recount();
     for (var q = 0; q < S.ents.length; q++) S.ents[q].age = 2000;
   };

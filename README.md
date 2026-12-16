@@ -22,3 +22,9 @@ Najnovejši APK: `https://github.com/<uporabnik>/<repo>/releases/latest/download
 ## Zgradi sam
 `gradle assembleRelease` (Android SDK + JDK 17) ali samo potisni na GitHub – workflow `Build APK` naredi Release z APK-jem.
 Igro lahko preizkusiš tudi v brskalniku: odpri `app/src/main/assets/www/index.html`.
+
+### Večji svetovi (novo)
+- Svet je lahko do 4× širši od zaslona (stranski pogled) oziroma do 4× večji po ploščini (ptičji pogled). Velikost izbereš v meniju (»Velikost sveta«); privzeto je ×3.
+- Premikanje pogleda: povleci z dvema prstoma, ali tapni ✋ in vleci z enim prstom. Mini zemljevid zgoraj desno prikazuje cel svet; tapni ali vleci po njem za skok.
+- Generator map se prilagodi širini (več otokov, rek, vulkanov, jam, oaz in živali), simulacija poteka na celotnem svetu hkrati.
+- Število celic je omejeno glede na izbrano kakovost, da igra ostane tekoča.

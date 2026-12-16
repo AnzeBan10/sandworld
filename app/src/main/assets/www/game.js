@@ -7,7 +7,7 @@ var stage = $('stage'), cv = $('cv'), ctx = cv.getContext('2d');
 var DPR = Math.min(window.devicePixelRatio || 1, 4);
 
 // ------------------------------------------------------------ nastavitve
-var cfg = { view: 'side', quality: 'auto', qEff: 0, mapSide: 'islands', mapTop: 'archipelago' };
+var cfg = { view: 'side', quality: 'auto', qEff: 0, mapSide: 'islands', mapTop: 'archipelago', size: 2 };
 try { var cs0 = JSON.parse(localStorage.getItem('sandworld_cfg') || 'null'); if (cs0) for (var kk in cs0) cfg[kk] = cs0[kk]; } catch (e) { }
 function saveCfg() { try { localStorage.setItem('sandworld_cfg', JSON.stringify(cfg)); } catch (e) { } }
 var QCELL = { low: 10, mid: 8, high: 6 }; // naprave: slikovnih pik na celico
@@ -57,8 +57,11 @@ function blendc(c, d, a) { // a: 0..256
 var C_WHITE = pk(255, 255, 255), C_GRAY = pk(96, 96, 104), C_STEAM = pk(236, 242, 255), C_GAS = pk(190, 140, 230);
 
 // ------------------------------------------------------------ svet
-var S = null, W = 0, H = 0, buf = null, img = null, hv = null, sky = null, cover = null, view = cfg.view, curMap = '';
-var CELL = 8;
+// W,H = velikost sveta v celicah; VW,VH = kar je vidno na zaslonu (kamera camX,camY)
+var S = null, W = 0, H = 0, VW = 0, VH = 0, camX = 0, camY = 0, buf = null, img = null, hv = null, sky = null, cover = null, view = cfg.view, curMap = '';
+var CELL = 8, panMode = false;
+var SIZE_F = { side: [1, 2, 3, 4], top: [1, 1.41, 1.73, 2] }; // stran: večkratnik širine; ptič: večkratnik stranice (ploščina 1/2/3/4×)
+var MAXCELLS = { low: 36000, mid: 72000, high: 130000 };
 
 function computeGrid(q) {
   var cs = QCELL[q] || 8;
@@ -67,21 +70,39 @@ function computeGrid(q) {
   w = Math.max(96, Math.min(240, w)); h = Math.max(120, Math.min(480, h));
   return { W: w, H: h, cs: cs };
 }
+function worldDims(v, gr, q, sizeIdx) {
+  var f = SIZE_F[v][Math.max(0, Math.min(3, sizeIdx))], mc = MAXCELLS[q] || 64000, w, h;
+  if (v === 'top') {
+    w = Math.round(gr.W * f); h = Math.round(gr.H * f);
+    if (w * h > mc) { var k = Math.sqrt(mc / (w * h)); w = Math.round(w * k); h = Math.round(h * k); }
+    w = Math.max(gr.W, w); h = Math.max(gr.H, h);
+  } else {
+    h = gr.H; w = Math.round(gr.W * f);
+    if (w * h > mc) w = Math.floor(mc / h);
+    w = Math.max(gr.W, w);
+  }
+  return { W: w, H: h };
+}
 function effQuality() { return cfg.quality === 'auto' ? (['low', 'mid', 'high'][cfg.qEff || 1]) : cfg.quality; }
 function layout(cs) {
-  // natančna celoštevilska skala: vsaka celica = cs naprav. pik
-  var cssW = W * cs / DPR, cssH = H * cs / DPR;
+  var cssW = VW * cs / DPR, cssH = VH * cs / DPR;
   cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
 }
 function setupBuffers() {
-  cv.width = W; cv.height = H;
-  img = ctx.createImageData(W, H); buf = new Uint32Array(img.data.buffer);
+  cv.width = VW; cv.height = VH;
+  img = ctx.createImageData(VW, VH); buf = new Uint32Array(img.data.buffer);
   hv = new Uint8Array(W * H);
   for (var i = 0; i < hv.length; i++) hv[i] = (Math.random() * 32) | 0;
   sky = new Uint32Array(H);
   for (var y = 0; y < H; y++) { var s = y / (H - 1); sky[y] = pk(cl(22 + s * 70), cl(40 + s * 110), cl(88 + s * 118)); }
-  cover = new Int16Array(W);
+  cover = new Int16Array(VW);
 }
+var camFX = 0, camFY = 0;
+function setCam(x, y) {
+  camFX = Math.max(0, Math.min(W - VW, x)); camFY = Math.max(0, Math.min(H - VH, y));
+  camX = Math.round(camFX); camY = Math.round(camFY);
+}
+function centerCam() { setCam((W - VW) / 2, (H - VH) / 2); }
 function newSim(v, w, h) {
   var seed = (Date.now() & 0x7fffffff) | 1;
   return v === 'top' ? TOPAPI.createTopSim(w, h, seed) : SW.createSim(w, h, seed);
@@ -92,7 +113,9 @@ function SW_MAPS() { if (!SIDE_MAPS) SIDE_MAPS = newSim('side', 100, 100).MAPS; 
 function curMapId() { return view === 'top' ? cfg.mapTop : cfg.mapSide; }
 
 // ------------------------------------------------------------ bitja (skice)
-function plot(x, y, c) { if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = c; }
+function plot(x, y, c) { x -= camX; y -= camY; if (x >= 0 && x < VW && y >= 0 && y < VH) buf[y * VW + x] = c; }
+function shadeAt(x, y, k) { x -= camX; y -= camY; if (x >= 0 && x < VW && y >= 0 && y < VH) buf[y * VW + x] = mulc(buf[y * VW + x], k); }
+function lightAt(x, y) { x -= camX; y -= camY; if (x >= 0 && x < VW && y >= 0 && y < VH) { var o = buf[y * VW + x]; buf[y * VW + x] = pk(((o & 255) + 255) >> 1, (((o >> 8) & 255) + 255) >> 1, (((o >> 16) & 255) + 255) >> 1); } }
 function mix(c, k) { var r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255; return pk(cl(r * k), cl(g * k), cl(b * k)); }
 var SKIN = [pk(240, 200, 160), pk(214, 240, 206), pk(96, 170, 70), pk(232, 172, 132)];
 var tribeCache = {};
@@ -246,7 +269,7 @@ CATS.forEach(function (c, i) {
 
 function cellOf(ev) {
   var r = cv.getBoundingClientRect();
-  return { x: Math.floor((ev.clientX - r.left) / r.width * W), y: Math.floor((ev.clientY - r.top) / r.height * H) };
+  return { x: camX + Math.floor((ev.clientX - r.left) / r.width * VW), y: camY + Math.floor((ev.clientY - r.top) / r.height * VH) };
 }
 function chargeR() {
   if (!charge) return 0;
@@ -293,28 +316,45 @@ function stroke(x0, y0, x1, y1, first) {
   for (var i = 0; i <= n; i += step) applyTool(Math.round(x0 + dx * i / n), Math.round(y0 + dy * i / n), first && i === 0);
   applyTool(x1, y1, false);
 }
+var pts = {}, npts = 0, pan = null;
+function centroid() { var sx = 0, sy = 0, n = 0, id; for (id in pts) { sx += pts[id].x; sy += pts[id].y; n++; } return { x: sx / (n || 1), y: sy / (n || 1) }; }
+function beginPan() { var c = centroid(); pan = { x: c.x, y: c.y }; ptr.down = false; charge = null; cv.parentNode.classList.add('panning'); }
+function canPan() { return W > VW || H > VH; }
 stage.addEventListener('pointerdown', function (ev) {
-  if (ev.target.closest && ev.target.closest('button')) return;
+  if (ev.target.closest && ev.target.closest('button, #miniw')) return;
   ev.preventDefault();
   try { stage.setPointerCapture(ev.pointerId); } catch (e) { }
+  pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY }; npts++;
+  if (pan || npts >= 2 || (panMode && canPan())) { if (!pan) beginPan(); else { var c0 = centroid(); pan.x = c0.x; pan.y = c0.y; } return; }
   var c = cellOf(ev);
   ptr.down = true; ptr.x = ptr.lx = c.x; ptr.y = ptr.ly = c.y; ptr.has = true;
   if (tool.t === 'p' && tool.hold) { charge = { x: c.x, y: c.y, t0: performance.now(), rmin: tool.hold[0], rmax: tool.hold[1], id: tool.id }; return; }
   stroke(c.x, c.y, c.x, c.y, true);
 });
 stage.addEventListener('pointermove', function (ev) {
-  var c = cellOf(ev);
-  ptr.x = c.x; ptr.y = c.y; ptr.has = true;
-  if (charge) { charge.x = c.x; charge.y = c.y; return; }
-  if (ptr.down) { stroke(ptr.lx, ptr.ly, c.x, c.y, false); ptr.lx = c.x; ptr.ly = c.y; }
+  if (pts[ev.pointerId]) { pts[ev.pointerId].x = ev.clientX; pts[ev.pointerId].y = ev.clientY; }
+  if (pan) {
+    var c = centroid(), sc = cv.getBoundingClientRect().width / VW;
+    if (sc > 0) setCam(camFX - (c.x - pan.x) / sc, camFY - (c.y - pan.y) / sc);
+    pan.x = c.x; pan.y = c.y; ptr.has = false; return;
+  }
+  var cc = cellOf(ev);
+  ptr.x = cc.x; ptr.y = cc.y; ptr.has = true;
+  if (charge) { charge.x = cc.x; charge.y = cc.y; return; }
+  if (ptr.down) { stroke(ptr.lx, ptr.ly, cc.x, cc.y, false); ptr.lx = cc.x; ptr.ly = cc.y; }
 });
 function up() {
   ptr.down = false;
   if (charge) { var ch = charge; charge = null; firePower(ch.id, Math.max(0, Math.min(W - 1, ch.x)), Math.max(0, Math.min(H - 1, ch.y)), (performance.now() - ch.t0 < 220) ? ch.rmin : Math.round(ch.rmin + (ch.rmax - ch.rmin) * Math.min(1, (performance.now() - ch.t0) / 1500))); }
 }
-stage.addEventListener('pointerup', up);
-stage.addEventListener('pointercancel', function () { ptr.down = false; charge = null; });
-stage.addEventListener('pointerleave', function () { if (!ptr.down) ptr.has = false; });
+function endPtr(ev, cancel) {
+  if (pts[ev.pointerId]) { delete pts[ev.pointerId]; npts = Math.max(0, npts - 1); }
+  if (pan) { if (npts === 0) { pan = null; cv.parentNode.classList.remove('panning'); } else { var c = centroid(); pan.x = c.x; pan.y = c.y; } return; }
+  if (cancel) { ptr.down = false; charge = null; } else up();
+}
+stage.addEventListener('pointerup', function (ev) { endPtr(ev, false); });
+stage.addEventListener('pointercancel', function (ev) { endPtr(ev, true); });
+stage.addEventListener('pointerleave', function (ev) { if (!ptr.down) ptr.has = false; });
 stage.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
 $('brush').addEventListener('input', function (e) { brush = +e.target.value; });
@@ -370,12 +410,16 @@ function save(key, quiet) {
   try { localStorage.setItem(key, JSON.stringify(encodeWorld())); if (!quiet) toast('Shranjeno'); return true; }
   catch (e) { if (!quiet) toast('Shranjevanje ni uspelo'); return false; }
 }
+function resizeWorld(w, h) {
+  W = w; H = h; setupBuffers(); S = newSim(view, W, H); renderSide.cov = 0; centerCam(); setupMini();
+}
 function load(key, quiet) {
   try {
     var s = localStorage.getItem(key);
     if (!s) { if (!quiet) toast('Ni shranjene igre'); return false; }
     var d = JSON.parse(s);
     if (d.view && d.view !== view) { if (!quiet) toast('Shranjeno je v drugem pogledu'); return false; }
+    if (d.W && d.H && (d.W !== W || d.H !== H) && d.W >= VW && d.H >= VH && d.W * d.H <= 160000) resizeWorld(d.W, d.H);
     decodeWorld(d); buildItems();
     if (!quiet) toast('Naloženo'); return true;
   } catch (e) { if (!quiet) toast('Nalaganje ni uspelo'); return false; }
@@ -414,8 +458,7 @@ function drawFx(f) {
     var sr = Math.max(1, Math.round((dr.k === 1 ? 5 : Math.max(3, dr.r * 0.5)) * fr));
     for (var yy = -sr; yy <= sr; yy++) for (var xx = -sr; xx <= sr; xx++) {
       if (xx * xx + yy * yy > sr * sr) continue;
-      var bx = dr.x + xx, by = dr.y + yy;
-      if (bx >= 0 && bx < W && by >= 0 && by < H) buf[by * W + bx] = mulc(buf[by * W + bx], 40);
+      shadeAt(dr.x + xx, dr.y + yy, 40);
     }
     if (dr.k === 2 && (f & 4)) drawRing(dr.x, dr.y, Math.max(2, dr.r * fr), pk(255, 80, 60), 0, false);
     var hgt = Math.round(rem * 0.7), ox = dr.k === 1 ? Math.round(rem * 0.5) : 0;
@@ -456,15 +499,15 @@ function drawFx(f) {
   }
   // vreme (ptičji pogled: padavine kot črtice)
   if (view === 'top' && (S.weather.rain || S.weather.acid || S.weather.snow)) {
-    var n = (W * H / 60) | 0, wc = S.weather.snow ? pk(250, 252, 255) : (S.weather.acid ? pk(170, 255, 80) : pk(150, 190, 255));
-    for (var rk = 0; rk < n; rk++) { var rx = (Math.random() * W) | 0, ry = (Math.random() * H) | 0; plot(rx, ry, wc); if (!S.weather.snow) plot(rx - 1, ry + 1, wc); }
+    var n = (VW * VH / 60) | 0, wc = S.weather.snow ? pk(250, 252, 255) : (S.weather.acid ? pk(170, 255, 80) : pk(150, 190, 255));
+    for (var rk = 0; rk < n; rk++) { var rx = camX + ((Math.random() * VW) | 0), ry = camY + ((Math.random() * VH) | 0); plot(rx, ry, wc); if (!S.weather.snow) plot(rx - 1, ry + 1, wc); }
   }
   // obroč čopiča in polnjenje
   if (ptr.has && (tool.t === 'el' || tool.t === 'erase' || tool.t === 'ent')) {
     var r = brush, steps = Math.max(12, r * 7);
     for (var s = 0; s < steps; s++) {
-      var a2 = s / steps * 6.2832, rx2 = Math.round(ptr.x + Math.cos(a2) * (r + 0.5)), ry2 = Math.round(ptr.y + Math.sin(a2) * (r + 0.5));
-      if (rx2 >= 0 && rx2 < W && ry2 >= 0 && ry2 < H) { var bi = ry2 * W + rx2, old = buf[bi]; buf[bi] = pk(((old & 255) + 255) >> 1, (((old >> 8) & 255) + 255) >> 1, (((old >> 16) & 255) + 255) >> 1); }
+      var a2 = s / steps * 6.2832;
+      lightAt(Math.round(ptr.x + Math.cos(a2) * (r + 0.5)), Math.round(ptr.y + Math.sin(a2) * (r + 0.5)));
     }
   }
   if (charge) {
@@ -475,40 +518,43 @@ function drawFx(f) {
     plot(charge.x, charge.y, cc); plot(charge.x + 1, charge.y, cc); plot(charge.x - 1, charge.y, cc); plot(charge.x, charge.y + 1, cc); plot(charge.x, charge.y - 1, cc);
   }
 }
+function inView(e, m) { return e.x >= camX - m && e.x < camX + VW + m && e.y >= camY - m - 3 && e.y < camY + VH + m + 3; }
 function renderSide() {
-  var g = S.g, lf = S.lf, ax = S.ax, f = S.frame, i = 0, x, y, e;
-  if ((f & 1) === 0 || !renderSide.cov) {
-    for (x = 0; x < W; x++) {
-      var cy = 0;
+  var g = S.g, lf = S.lf, ax = S.ax, f = S.frame, x, y, e, vx, vy, bi = 0, gi;
+  if ((f & 1) === 0 || renderSide.cx !== camX || !renderSide.cov) {
+    for (vx = 0; vx < VW; vx++) {
+      x = camX + vx; var cy = 0;
       while (cy < H && !COVER[g[cy * W + x]]) cy++;
-      cover[x] = cy;
+      cover[vx] = cy;
     }
-    renderSide.cov = 1;
+    renderSide.cov = 1; renderSide.cx = camX;
   }
   var an = f >> 3, lavaE = EL.LAVA;
-  for (y = 0; y < H; y++) {
+  for (vy = 0; vy < VH; vy++) {
+    y = camY + vy; gi = y * W + camX;
     var sk = sky[y];
-    for (x = 0; x < W; x++, i++) {
-      e = g[i];
-      if (e === 0) { buf[i] = (y > cover[x] + 1) ? CAVE[hv[i] & 31] : sk; }
+    for (vx = 0; vx < VW; vx++, bi++, gi++) {
+      e = g[gi];
+      if (e === 0) { buf[bi] = (y > cover[vx] + 1) ? CAVE[hv[gi] & 31] : sk; }
       else {
         var a = ANIM[e];
-        if (a === 0) buf[i] = pal[(e << 5) | hv[i]];
-        else if (a === 2) buf[i] = ax[i] ? fuelPal[(hv[i] + f * 2) & 31] : firePal[(hv[i] * 3 + f * 5 + lf[i]) & 31];
-        else buf[i] = pal[(e << 5) | ((hv[i] + an * (e === lavaE ? 3 : 1)) & 31)];
+        if (a === 0) buf[bi] = pal[(e << 5) | hv[gi]];
+        else if (a === 2) buf[bi] = ax[gi] ? fuelPal[(hv[gi] + f * 2) & 31] : firePal[(hv[gi] * 3 + f * 5 + lf[gi]) & 31];
+        else buf[bi] = pal[(e << 5) | ((hv[gi] + an * (e === lavaE ? 3 : 1)) & 31)];
       }
     }
   }
   var k;
-  for (k = 0; k < S.ents.length; k++) drawEnt(S.ents[k]);
+  for (k = 0; k < S.ents.length; k++) if (inView(S.ents[k], 4)) drawEnt(S.ents[k]);
   drawFx(f);
 }
 // ------------------------------------------------------------ izris: ptičji pogled
 function renderTop() {
-  var g = S.g, ov = S.ov, f = S.frame, i = 0, x, y, e, col, an = f >> 3, WE = EL.WATER, LV = EL.LAVA;
-  for (y = 0; y < H; y++) {
-    for (x = 0; x < W; x++, i++) {
-      e = g[i];
+  var g = S.g, ov = S.ov, f = S.frame, i, bi = 0, x, y, e, col, an = f >> 3, WE = EL.WATER, LV = EL.LAVA, vx, vy;
+  for (vy = 0; vy < VH; vy++) {
+    y = camY + vy; i = y * W + camX;
+    for (vx = 0; vx < VW; vx++, i++, bi++) {
+      x = camX + vx; e = g[i];
       if (e === 0) {
         col = BARE[hv[i] & 31];
         if (x > 0 && y > 0 && RAISED[g[i - W - 1]]) col = mulc(col, 52);
@@ -533,16 +579,72 @@ function renderTop() {
         else if (o === 16) col = blendc(col, C_STEAM, 120);
         else col = blendc(col, C_GAS, 110);
       }
-      buf[i] = col;
+      buf[bi] = col;
     }
   }
   var k;
-  for (k = 0; k < S.ents.length; k++) drawEntTop(S.ents[k]);
+  for (k = 0; k < S.ents.length; k++) if (inView(S.ents[k], 4)) drawEntTop(S.ents[k]);
   drawFx(f);
 }
+// ------------------------------------------------------------ mini zemljevid
+var miniW = $('miniw'), miniC = $('mini'), miniV = $('miniv'), mctx = miniC.getContext('2d');
+var mimg = null, mbuf = null, mw = 0, mh = 0, mCssW = 0, mCssH = 0, miniT = 0, miniCam = '', miniDrag = false, mcol = null;
+function setupMini() {
+  var big = W > VW || H > VH;
+  miniW.style.display = big ? 'block' : 'none';
+  $('bPan').style.display = big ? '' : 'none';
+  if (!big) { panMode = false; $('bPan').classList.remove('on'); return; }
+  var sc = Math.min(116 / W, 116 / H);
+  mCssW = Math.max(30, Math.round(W * sc)); mCssH = Math.max(30, Math.round(H * sc));
+  miniW.style.width = mCssW + 'px'; miniW.style.height = mCssH + 'px';
+  mw = Math.min(W, mCssW * 2); mh = Math.min(H, mCssH * 2);
+  miniC.width = mw; miniC.height = mh;
+  mimg = mctx.createImageData(mw, mh); mbuf = new Uint32Array(mimg.data.buffer); mcol = new Int16Array(mw);
+  miniT = 0; miniCam = '';
+}
+function drawMini() {
+  var g = S.g, x, y, e, px, py, gx, gy, o = 0;
+  if (view === 'side') {
+    for (px = 0; px < mw; px++) { gx = (px * W / mw) | 0; var cy = 0; while (cy < H && !COVER[g[cy * W + gx]]) cy++; mcol[px] = cy; }
+  }
+  for (py = 0; py < mh; py++) {
+    gy = (py * H / mh) | 0;
+    for (px = 0; px < mw; px++, o++) {
+      gx = (px * W / mw) | 0; e = g[gy * W + gx];
+      if (e === 0) mbuf[o] = view === 'side' ? (gy > mcol[px] + 1 ? CAVE[8] : sky[gy]) : BARE[10];
+      else mbuf[o] = pal[(e << 5) | 14];
+    }
+  }
+  mctx.putImageData(mimg, 0, 0);
+}
+function updateMini() {
+  if (miniW.style.display === 'none') return;
+  var now = performance.now();
+  if (now - miniT > 900) { miniT = now; drawMini(); }
+  var key = camX + ',' + camY;
+  if (key !== miniCam) {
+    miniCam = key;
+    miniV.style.left = (camX / W * mCssW) + 'px'; miniV.style.top = (camY / H * mCssH) + 'px';
+    miniV.style.width = Math.max(4, VW / W * mCssW) + 'px'; miniV.style.height = Math.max(4, VH / H * mCssH) + 'px';
+  }
+}
+function miniGo(ev) {
+  var r = miniW.getBoundingClientRect();
+  setCam((ev.clientX - r.left) / r.width * W - VW / 2, (ev.clientY - r.top) / r.height * H - VH / 2);
+}
+miniW.addEventListener('pointerdown', function (ev) { ev.preventDefault(); ev.stopPropagation(); miniDrag = true; try { miniW.setPointerCapture(ev.pointerId); } catch (e) { } miniGo(ev); });
+miniW.addEventListener('pointermove', function (ev) { if (miniDrag) { ev.preventDefault(); miniGo(ev); } });
+miniW.addEventListener('pointerup', function () { miniDrag = false; });
+miniW.addEventListener('pointercancel', function () { miniDrag = false; });
+$('bPan').addEventListener('click', function () {
+  panMode = !panMode; this.classList.toggle('on', panMode);
+  toast(panMode ? 'Premik: povleci s prstom' : 'Risanje: povleci s prstom', 1500);
+});
+
 function render() {
   if (view === 'top') renderTop(); else renderSide();
   ctx.putImageData(img, 0, 0);
+  updateMini(S.frame);
   if (S.shake > 0) { var m = S.shake * 0.15; shakeEl.style.transform = 'translate(calc(-50% + ' + ((Math.random() - 0.5) * m).toFixed(1) + 'px), calc(-50% + ' + ((Math.random() - 0.5) * m).toFixed(1) + 'px))'; lastShake = true; }
   else if (lastShake) { shakeEl.style.transform = 'translate(-50%, -50%)'; lastShake = false; }
   var fo = S.flash > 0 ? Math.min(0.75, S.flash / 16) : 0;
@@ -587,10 +689,12 @@ requestAnimationFrame(loop);
 async function setupWorld(v, opts) {
   opts = opts || {};
   running = false;
-  var q = effQuality(), gr = computeGrid(q);
+  buildItems(); // spodnja vrstica mora imeti končno višino, preden izmerimo zaslon
+  var q = effQuality(), gr = computeGrid(q), wd = worldDims(v, gr, q, cfg.size);
   view = v; cfg.view = v;
-  W = gr.W; H = gr.H; CELL = gr.cs;
-  setupBuffers(); layout(gr.cs);
+  VW = gr.W; VH = gr.H; W = wd.W; H = wd.H; CELL = gr.cs;
+  panMode = false; $('bPan').classList.remove('on');
+  setupBuffers(); layout(gr.cs); centerCam(); setupMini();
   S = newSim(v, W, H);
   curMap = curMapId();
   renderSide.cov = 0;
@@ -611,17 +715,17 @@ async function benchmark() {
   showLoading('Merim zmogljivost telefona …', 20); await tick(60);
   var best = 0, res = { low: 0, mid: 1, high: 2 };
   try {
-    var gr = computeGrid('high'), s = SW.createSim(gr.W, gr.H, 7); s.generate(11, 'islands');
+    var gr = computeGrid('high'), wd = worldDims('side', gr, 'high', cfg.size), s = SW.createSim(wd.W, wd.H, 7); s.generate(11, 'islands');
     var tmp = document.createElement('canvas'); tmp.width = gr.W; tmp.height = gr.H;
     var tc = tmp.getContext('2d'), im = tc.createImageData(gr.W, gr.H), bb = new Uint32Array(im.data.buffer);
     var t0 = performance.now(), i, j;
     for (i = 0; i < 40; i++) { s.paint(40 + (i & 7), 30, 4, EL.SAND, 1); s.paint(70, 30, 3, EL.WATER, 1); s.step(); }
     var ts = (performance.now() - t0) / 40;
     t0 = performance.now();
-    for (i = 0; i < 20; i++) { for (j = 0; j < bb.length; j++) bb[j] = s.g[j] ? 0xff808080 : 0xffaa5522; tc.putImageData(im, 0, 0); }
+    for (i = 0; i < 20; i++) { for (j = 0; j < bb.length; j++) bb[j] = s.g[j % s.g.length] ? 0xff808080 : 0xffaa5522; tc.putImageData(im, 0, 0); }
     var tr = (performance.now() - t0) / 20;
     var tot = ts + tr;
-    best = tot < 4 ? 2 : (tot < 8 ? 1 : 0);
+    best = tot < 6 ? 2 : (tot < 11 ? 1 : 0);
   } catch (e) { best = 1; }
   cfg.qEff = best; saveCfg();
 }
@@ -642,6 +746,13 @@ function openMenu(scrollMaps) {
   h += '<h3 id="secMaps">Mape (' + (view === 'top' ? 'ptičji pogled' : 'stranski pogled') + ')</h3><div class="cards">';
   maps.forEach(function (m) { h += '<button class="card' + (m.id === mid ? ' sel' : '') + '" data-map="' + m.id + '"><span class="em">' + m.ic + '</span>' + m.n + '</button>'; });
   h += '</div>';
+  h += '<h3>Velikost sveta</h3><div class="seg">';
+  var q0 = effQuality(), gr0 = computeGrid(q0);
+  ['Majhen', 'Velik', 'Večji', 'Ogromen'].forEach(function (nm, i) {
+    var wd0 = worldDims(view, gr0, q0, i), fx = wd0.W / gr0.W, fy = wd0.H / gr0.H, lab = (view === 'top') ? '×' + (fx * fy).toFixed(1).replace('.0', '') + ' ploščine' : '×' + fx.toFixed(1).replace('.0', '') + ' širine';
+    h += '<button data-size="' + i + '" class="' + (cfg.size === i ? 'sel' : '') + '">' + nm + '<small>' + lab + '</small></button>';
+  });
+  h += '</div><div class="note">Večji svet = več prostora za premikanje (dva prsta ali ✋, mini zemljevid zgoraj desno). Sprememba ustvari nov svet.</div>';
   h += '<h3>Kakovost / hitrost</h3><div class="seg">';
   [['auto', 'Samodejno'], ['low', 'Hitro'], ['mid', 'Srednje'], ['high', 'Lepo']].forEach(function (q) { h += '<button data-q="' + q[0] + '" class="' + (cfg.quality === q[0] ? 'sel' : '') + '">' + q[1] + '</button>'; });
   h += '</div><div class="note">Če se igra trza, izberi »Hitro«. Sprememba ustvari nov svet.' + (cfg.quality === 'auto' ? ' Samodejno zdaj: ' + ({ low: 'Hitro', mid: 'Srednje', high: 'Lepo' }[effQuality()]) + '.' : '') + '</div>';
@@ -653,6 +764,7 @@ function openMenu(scrollMaps) {
   $('mClose').onclick = closeMenu;
   Array.prototype.forEach.call(menuEl.querySelectorAll('[data-view]'), function (b) { b.onclick = function () { switchView(b.getAttribute('data-view')); }; });
   Array.prototype.forEach.call(menuEl.querySelectorAll('[data-map]'), function (b) { b.onclick = function () { newMap(b.getAttribute('data-map')); }; });
+  Array.prototype.forEach.call(menuEl.querySelectorAll('[data-size]'), function (b) { b.onclick = function () { setSize(+b.getAttribute('data-size')); }; });
   Array.prototype.forEach.call(menuEl.querySelectorAll('[data-q]'), function (b) { b.onclick = function () { setQuality(b.getAttribute('data-q')); }; });
   $('mNew').onclick = function () { newMap(curMapId()); };
   $('mClear').onclick = function () { confirmBtn(this, 'clr', 'Pobriši vse?', function () { S.clear(); if (view === 'side') { } toast('Prazen svet'); closeMenu(); }); };
@@ -680,6 +792,12 @@ async function newMap(id) {
   var mm = mapsOf(view).filter(function (m) { return m.id === id; })[0];
   toast(mm ? mm.ic + ' ' + mm.n : 'Nov svet', 1800);
 }
+async function setSize(i) {
+  cfg.size = i; saveCfg();
+  closeMenu(); showLoading('Ustvarjam večji svet …', 25); await tick(60);
+  await setupWorld(view, { restore: false });
+  hideLoading(); toast('Velikost sveta: ' + ['majhen', 'velik', 'večji', 'ogromen'][i] + (canPan() ? ' · premik z dvema prstoma ali ✋' : ''), 2600);
+}
 async function setQuality(q) {
   cfg.quality = q; saveCfg();
   closeMenu(); showLoading('Spreminjam kakovost …', 25); await tick(60);
@@ -702,11 +820,11 @@ window.addEventListener('resize', function () { if (S && !running) return; });
   var restored = await setupWorld(cfg.view === 'top' ? 'top' : 'side', { restore: true });
   saveCfg();
   hideLoading();
-  toast(restored ? 'Nadaljuješ, kjer si ostal' : 'Izberi snov spodaj in riši s prstom', 3200);
+  toast(restored ? 'Nadaljuješ, kjer si ostal' : (canPan() ? 'Svet je večji od zaslona: premik z dvema prstoma ali ✋' : 'Izberi snov spodaj in riši s prstom'), 3600);
 })();
 window.__sw = {
   get S() { return S; }, pick: pick, CATS: CATS, setBrush: function (b) { brush = b; }, tool: function () { return tool; },
-  switchView: switchView, newMap: newMap, setQuality: setQuality, openMenu: openMenu, cfg: cfg, get view() { return view; }, get dims() { return { W: W, H: H, CELL: CELL }; },
+  switchView: switchView, newMap: newMap, setQuality: setQuality, openMenu: openMenu, cfg: cfg, get view() { return view; }, get dims() { return { W: W, H: H, VW: VW, VH: VH, camX: camX, camY: camY, CELL: CELL }; }, setSize: setSize, setCam: setCam,
   ems: function () { return frameEma; }, renderOnce: render
 };
 })();

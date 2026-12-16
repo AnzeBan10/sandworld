@@ -58,3 +58,9 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #0b0f
 .lbar { height: 16px; border: 2px solid #3a4a80; border-radius: 4px; padding: 2px; background: #0b1020; }
 #lfill { height: 100%; width: 0%; background: repeating-linear-gradient(90deg, #ffd34d 0 8px, #ffb020 8px 12px); transition: width .25s; }
 #lmsg { margin-top: 12px; font-size: 14px; color: #aeb8d8; min-height: 20px; }
+
+#top button.on { background: #2b5ea8; border-color: #7db8ff; }
+#miniw { position: absolute; right: 6px; top: 6px; border: 1px solid rgba(255,255,255,.55); background: #000; border-radius: 3px; opacity: .88; touch-action: none; overflow: hidden; z-index: 3; box-shadow: 0 1px 6px rgba(0,0,0,.6); }
+#mini { display: block; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+#miniv { position: absolute; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.6); pointer-events: none; box-sizing: border-box; }
+#stage.panning #cv { cursor: grabbing; }

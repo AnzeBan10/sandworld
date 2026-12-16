@@ -104,8 +104,8 @@ function createSim(W, H, seedVal) {
   var S = {
     W: W, H: H, g: g, lf: lf, ax: ax, ents: [], tribes: [], parts: [], bolts: [], pend: [], blasts: [], plumes: [], colQ: [],
     weather: { rain: 0, acid: 0, snow: 0 }, tornados: [], holes: [], quake: null,
-    flash: 0, shake: 0, maxEnts: 260, count: [0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
-    cap: { sheep: 40, wolf: 8, fish: 30 }, rnd: rnd, stats: { born: 0, died: 0, houses: 0, causes: {} }
+    flash: 0, shake: 0, maxEnts: Math.min(520, 260 * Math.max(1, Math.round(W / 130))), count: [0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
+    cap: { sheep: 40 * Math.max(1, Math.round(W / 130)), wolf: 8 * Math.max(1, Math.round(W / 130)), fish: 30 * Math.max(1, Math.round(W / 130)) }, rnd: rnd, stats: { born: 0, died: 0, houses: 0, causes: {} }
   };
   Object.defineProperty(S, 'frame', { get: function () { return frame; } });
 
@@ -1347,13 +1347,17 @@ function createSim(W, H, seedVal) {
     var ground = [], x, y, n, a, b, bx, by, SEA = 0, mat, lavaDeep = true;
     var P = { tree: 0.2, gap: 4, treeOn: GRASS, sheep: 6, wolf: 2, fish: 12, dwarf: 0, ores: 14 };
     var cfg = {};
+    var M = Math.max(1, Math.round(W / 130)), SEGW = W / M;
+    function segPos(k, f) { return SEGW * k + SEGW * f; }
     var hx = function (v) { return Math.max(8, Math.min(H - 6, Math.round(H * v))); };
     switch (map) {
       case 'plains': {
         SEA = Math.floor(H * 0.655);
-        var rv = [W * (0.15 + rnd() * 0.2), W * (0.55 + rnd() * 0.3)];
+        var rv = [];
+        for (i = 0; i < M; i++) { rv.push(segPos(i, 0.15 + rnd() * 0.2)); rv.push(segPos(i, 0.55 + rnd() * 0.3)); }
         for (x = 0; x < W; x++) {
-          var dip = 0.085 * (gauss(x, rv[0], 4.5) + gauss(x, rv[1], 5.5));
+          var dip = 0;
+          for (i = 0; i < rv.length; i++) dip += 0.085 * gauss(x, rv[i], 4.5 + (i & 1));
           ground.push(hx(0.62 + 0.035 * (fn(x) - 0.5) * 2 + dip));
         }
         mat = function (x, y, yG, d) { if (yG > SEA - 2) return d < 3 ? SAND : (d < 6 ? DIRT : STONE); return d === 0 ? GRASS : (d <= 4 ? DIRT : STONE); };
@@ -1362,11 +1366,12 @@ function createSim(W, H, seedVal) {
       }
       case 'mountains': {
         SEA = Math.floor(H * 0.71);
-        var pk2 = [W * (0.15 + rnd() * 0.15), W * (0.45 + rnd() * 0.1), W * (0.75 + rnd() * 0.12)];
+        var pk2 = [];
+        for (i = 0; i < M; i++) { pk2.push(segPos(i, 0.15 + rnd() * 0.15)); pk2.push(segPos(i, 0.45 + rnd() * 0.1)); pk2.push(segPos(i, 0.75 + rnd() * 0.12)); }
         for (x = 0; x < W; x++) {
           var rdg = Math.max(0, Math.min(1, (fn(x * 1.4) - 0.34) * 2.4));
           var yf = 0.78 - 0.20 * rdg;
-          for (i = 0; i < 3; i++) yf -= (0.30 + 0.05 * (i & 1)) * gauss(x, pk2[i], 10 + 3 * i);
+          for (i = 0; i < pk2.length; i++) yf -= (0.30 + 0.05 * (i & 1)) * gauss(x, pk2[i], 10 + 3 * (i % 3));
           ground.push(hx(yf));
         }
         mat = function (x, y, yG, d) {
@@ -1379,26 +1384,34 @@ function createSim(W, H, seedVal) {
         break;
       }
       case 'desert': {
-        var ph = rnd() * 6;
+        var ph = rnd() * 6, OR = 11;
         for (x = 0; x < W; x++) ground.push(hx(0.64 + 0.03 * Math.sin(x * 0.085 + ph) + 0.022 * Math.sin(x * 0.21 + ph * 2) + 0.03 * (fn(x) - 0.5) * 2));
-        var ox = Math.floor(W * (0.3 + rnd() * 0.4)), OR = 11, rim = H;
-        for (x = ox - OR; x <= ox + OR; x++) if (x >= 0 && x < W) rim = Math.min(rim, ground[x]);
-        cfg.oasis = { x: ox, r: OR, rim: rim };
-        for (x = ox - OR + 2; x <= ox + OR - 2; x++) if (x >= 0 && x < W) ground[x] = rim + Math.round(4.5 * (1 - Math.pow((x - ox) / (OR - 2), 2)));
+        cfg.oases = [];
+        for (i = 0; i < M; i++) {
+          var ox = Math.floor(segPos(i, 0.25 + rnd() * 0.5)), rim = H;
+          ox = Math.max(OR + 2, Math.min(W - OR - 2, ox));
+          for (x = ox - OR; x <= ox + OR; x++) rim = Math.min(rim, ground[x]);
+          cfg.oases.push({ x: ox, r: OR, rim: rim });
+        }
+        cfg.oases.forEach(function (oa) {
+          for (var xx = oa.x - OR + 2; xx <= oa.x + OR - 2; xx++) if (xx >= 0 && xx < W) ground[xx] = oa.rim + Math.round(4.5 * (1 - Math.pow((xx - oa.x) / (OR - 2), 2)));
+        });
         mat = function (x, y, yG, d) {
-          var oa = cfg.oasis;
-          if (Math.abs(x - oa.x) <= oa.r) return d === 0 ? GRASS : (d < 6 ? DIRT : STONE);
+          for (var q = 0; q < cfg.oases.length; q++) if (Math.abs(x - cfg.oases[q].x) <= OR) return d === 0 ? GRASS : (d < 6 ? DIRT : STONE);
           return d < 9 + (x % 3) ? SAND : STONE;
         };
         P.tree = 0; P.sheep = 2; P.wolf = 1; P.fish = 0; P.ores = 20;
         break;
       }
       case 'ice': {
-        var lx = Math.floor(W * (0.25 + rnd() * 0.3)), lw = Math.floor(W * 0.22);
-        cfg.lake = { x0: lx, x1: lx + lw, top: Math.floor(H * 0.64) };
+        cfg.lakes = []; var lw = 28, lakeTop = Math.floor(H * 0.64);
+        for (i = 0; i < M; i++) { var lx = Math.floor(segPos(i, 0.1 + rnd() * 0.45)); lx = Math.max(2, Math.min(W - lw - 3, lx)); cfg.lakes.push({ x0: lx, x1: lx + lw, top: lakeTop }); }
         for (x = 0; x < W; x++) {
           var gy = hx(0.62 + 0.04 * (fn(x) - 0.5) * 2 - 0.06 * gauss(x, W * 0.88, 14));
-          if (x >= lx && x <= lx + lw) { var u = (x - lx) / lw; gy = cfg.lake.top + 3 + Math.round(8 * Math.sin(u * Math.PI)); }
+          for (i = 0; i < cfg.lakes.length; i++) {
+            var lk = cfg.lakes[i];
+            if (x >= lk.x0 && x <= lk.x1) { var u = (x - lk.x0) / lw; gy = lakeTop + 3 + Math.round(8 * Math.sin(u * Math.PI)); }
+          }
           ground.push(gy);
         }
         mat = function (x, y, yG, d) { return d < 4 ? SNOW : (d < 9 ? ICE : STONE); };
@@ -1407,15 +1420,21 @@ function createSim(W, H, seedVal) {
       }
       case 'volcano': {
         SEA = Math.floor(H * 0.69);
-        var vc = Math.floor(W * (0.4 + rnd() * 0.2)), vw = W * 0.17;
-        for (x = 0; x < W; x++) ground.push(hx(0.69 + 0.045 * (fn(x) - 0.5) * 2 - 0.32 * gauss(x, vc, vw)));
-        var peak = H; for (x = 0; x < W; x++) peak = Math.min(peak, ground[x]);
-        var cr = Math.max(5, Math.round(W * 0.04));
-        for (x = vc - cr; x <= vc + cr; x++) if (x >= 0 && x < W) ground[x] = peak + 5 + Math.round(8 * (1 - Math.pow((x - vc) / cr, 2)));
-        cfg.vol = { c: vc, cr: cr, peak: peak };
+        var nV = Math.max(1, Math.ceil(M / 2)), vw = 22;
+        cfg.vols = [];
+        for (i = 0; i < nV; i++) cfg.vols.push({ c: Math.floor(W * (i + 0.5) / nV + (rnd() - 0.5) * W / nV * 0.3), cr: 5 });
+        for (x = 0; x < W; x++) {
+          var vy = 0.69 + 0.045 * (fn(x) - 0.5) * 2;
+          for (i = 0; i < nV; i++) vy -= 0.32 * gauss(x, cfg.vols[i].c, vw);
+          ground.push(hx(vy));
+        }
+        cfg.vols.forEach(function (V) {
+          V.peak = H; for (var xx = Math.max(0, V.c - 20); xx < Math.min(W, V.c + 20); xx++) V.peak = Math.min(V.peak, ground[xx]);
+          for (xx = V.c - V.cr; xx <= V.c + V.cr; xx++) if (xx >= 0 && xx < W) ground[xx] = V.peak + 5 + Math.round(8 * (1 - Math.pow((xx - V.c) / V.cr, 2)));
+        });
         mat = function (x, y, yG, d) {
           if (yG > SEA - 2) return d < 3 ? SAND : (d < 6 ? DIRT : STONE);
-          if (yG < H * 0.66) return (d < 2 && Math.abs(x - cfg.vol.c) > cfg.vol.cr + 1) ? ASH : STONE;
+          if (yG < H * 0.66) { var nearC = false; for (var q = 0; q < cfg.vols.length; q++) if (Math.abs(x - cfg.vols[q].c) <= cfg.vols[q].cr + 1) nearC = true; return (d < 2 && !nearC) ? ASH : STONE; }
           return d === 0 ? GRASS : (d <= 3 ? DIRT : STONE);
         };
         P.tree = 0.18; P.sheep = 3; P.wolf = 1; P.fish = 6; P.ores = 16;
@@ -1445,9 +1464,13 @@ function createSim(W, H, seedVal) {
         map = 'islands';
         SEA = Math.floor(H * 0.62);
         var peaks = [];
-        for (i = 0; i < 2; i++) peaks.push({ c: W * (0.22 + rnd() * 0.56), w: 5 + rnd() * 6, h: 0.05 + rnd() * 0.07 });
+        for (i = 0; i < M; i++) {
+          peaks.push({ c: segPos(i, 0.22 + rnd() * 0.25), w: 5 + rnd() * 6, h: 0.05 + rnd() * 0.07 });
+          peaks.push({ c: segPos(i, 0.55 + rnd() * 0.23), w: 5 + rnd() * 6, h: 0.05 + rnd() * 0.07 });
+        }
         for (x = 0; x < W; x++) {
-          var cont = sstep(0.07, 0.30, x / W) * sstep(0.07, 0.30, 1 - x / W);
+          var segi = Math.min(M - 1, Math.floor(x / SEGW)), uu = (x - segi * SEGW) / SEGW;
+          var cont = sstep(0.07, 0.30, uu) * sstep(0.07, 0.30, 1 - uu);
           var yf2 = 0.74 - cont * (0.12 + 0.07 * fn(x));
           for (i = 0; i < peaks.length; i++) { var dd = (x - peaks[i].c) / peaks[i].w; yf2 -= peaks[i].h * Math.exp(-dd * dd) * cont; }
           ground.push(hx(yf2));
@@ -1460,6 +1483,7 @@ function createSim(W, H, seedVal) {
         };
       }
     }
+    P.sheep = Math.round(P.sheep * M); P.wolf = Math.round(P.wolf * M); P.fish = Math.round(P.fish * M); P.dwarf = Math.round(P.dwarf * M); P.ores = Math.round(P.ores * M);
     // zapolni stolpce
     for (x = 0; x < W; x++) {
       var yG = ground[x];
@@ -1479,7 +1503,7 @@ function createSim(W, H, seedVal) {
       }
     }
     // jame z vodo / lavo / oljem
-    var nCav = map === 'caves' ? 0 : (map === 'sandbox' ? 0 : 4);
+    var nCav = map === 'caves' ? 0 : (map === 'sandbox' ? 0 : 4 * M);
     for (n = 0; n < nCav; n++) {
       bx = 14 + rint(W - 28); by = (H * 0.7 + rnd() * H * 0.2) | 0;
       var rx = 5 + rint(7), ry = 3 + rint(4), fill = rnd() < 0.3 ? WATER : (rnd() < 0.25 ? LAVA : (map === 'desert' && rnd() < 0.7 ? OIL : EMPTY));
@@ -1488,7 +1512,7 @@ function createSim(W, H, seedVal) {
       }
     }
     if (map === 'desert') { // naftni žepi
-      for (n = 0; n < 3; n++) {
+      for (n = 0; n < 3 * M; n++) {
         bx = 12 + rint(W - 24); by = (H * 0.76 + rnd() * H * 0.14) | 0;
         for (a = -6; a <= 6; a++) for (b = -2; b <= 2; b++) if (bx + a >= 0 && bx + a < W && by + b < H - 1 && g[(by + b) * W + bx + a] === STONE && (a * a) / 36 + (b * b) / 4 <= 1) g[(by + b) * W + bx + a] = OIL;
       }
@@ -1509,11 +1533,11 @@ function createSim(W, H, seedVal) {
         var tmpc = ca; ca = cb; cb = tmpc;
       }
       for (cy2 = 0; cy2 < rh; cy2++) for (cx2 = 0; cx2 < cw; cx2++) if (!ca[cy2 * cw + cx2]) g[(y0 + cy2) * W + cx2] = EMPTY;
-      for (n = 0; n < 4; n++) { // jaški od površja
+      for (n = 0; n < 4 * M; n++) { // jaški od površja
         var sxx = 10 + rint(W - 20);
         for (y = ground[sxx]; y < y0 + 14; y++) for (a = -1; a <= 1; a++) if (g[y * W + sxx + a] !== EMPTY) g[y * W + sxx + a] = EMPTY;
       }
-      for (n = 0; n < 6; n++) { // bazeni
+      for (n = 0; n < 6 * M; n++) { // bazeni
         bx = 6 + rint(W - 12); by = y0 + 10 + rint(rh - 20);
         var liq = by > H * 0.84 ? LAVA : WATER;
         for (a = -7; a <= 7; a++) for (b = 0; b <= 6; b++) {
@@ -1525,24 +1549,27 @@ function createSim(W, H, seedVal) {
     }
     // vulkan
     if (map === 'volcano') {
-      var V = cfg.vol;
-      for (x = V.c - V.cr; x <= V.c + V.cr; x++) if (x >= 0 && x < W) for (y = V.peak + 9; y < ground[x]; y++) g[y * W + x] = LAVA;
-      for (y = ground[V.c]; y < H * 0.9; y++) for (a = -1; a <= 1; a++) g[y * W + V.c + a] = LAVA;
+      cfg.vols.forEach(function (V) {
+        for (var xx = V.c - V.cr; xx <= V.c + V.cr; xx++) if (xx >= 0 && xx < W) for (var yy = V.peak + 9; yy < ground[xx]; yy++) g[yy * W + xx] = LAVA;
+        for (var y2 = ground[V.c]; y2 < H * 0.9; y2++) for (var aa = -1; aa <= 1; aa++) g[y2 * W + V.c + aa] = LAVA;
+      });
     }
     // oaza
     if (map === 'desert') {
-      var O = cfg.oasis;
-      for (x = O.x - O.r + 3; x <= O.x + O.r - 3; x++) if (x >= 0 && x < W) for (y = O.rim + 2; y < ground[x]; y++) g[y * W + x] = WATER;
+      cfg.oases.forEach(function (O) {
+        for (var xx = O.x - O.r + 3; xx <= O.x + O.r - 3; xx++) if (xx >= 0 && xx < W) for (var yy = O.rim + 2; yy < ground[xx]; yy++) g[yy * W + xx] = WATER;
+      });
     }
     // zaledenelo jezero
     if (map === 'ice') {
-      var L = cfg.lake;
-      for (x = L.x0; x <= L.x1; x++) {
-        for (y = L.top + 2; y < ground[x]; y++) g[y * W + x] = WATER;
-        for (y = L.top; y < L.top + 2 && y < ground[x]; y++) g[y * W + x] = ICE;
-        if (ground[x] > L.top + 2) { g[(L.top) * W + x] = ICE; }
-        for (y = ground[x]; y < ground[x] + 3; y++) g[y * W + x] = STONE;
-      }
+      cfg.lakes.forEach(function (L) {
+        for (var xx = L.x0; xx <= L.x1; xx++) {
+          for (var yy = L.top + 2; yy < ground[xx]; yy++) g[yy * W + xx] = WATER;
+          for (yy = L.top; yy < L.top + 2 && yy < ground[xx]; yy++) g[yy * W + xx] = ICE;
+          if (ground[xx] > L.top + 2) { g[(L.top) * W + xx] = ICE; }
+          for (yy = ground[xx]; yy < ground[xx] + 3; yy++) g[yy * W + xx] = STONE;
+        }
+      });
     }
     // drevesa
     function topOf(xx) { for (var yy = 0; yy < H; yy++) { var t = g[yy * W + xx]; if (t !== EMPTY && KIND[t] !== K_GAS) return yy; } return -1; }
@@ -1553,10 +1580,10 @@ function createSim(W, H, seedVal) {
       if (ty > 5 && g[ty * W + x] === P.treeOn && rnd() < P.tree) { if (growTree(x, ty - 1)) last = x; }
     }
     if (map === 'desert') {
-      var O2 = cfg.oasis;
-      for (n = 0; n < 4; n++) { x = O2.x - O2.r + 2 + rint(O2.r * 2 - 4); var t2 = topOf(x); if (t2 > 8 && g[t2 * W + x] === GRASS) growTree(x, t2 - 1); }
+      cfg.oases.forEach(function (O2) { for (var nn = 0; nn < 4; nn++) { var xx2 = O2.x - O2.r + 2 + rint(O2.r * 2 - 4), t2 = topOf(xx2); if (t2 > 8 && g[t2 * W + xx2] === GRASS) growTree(xx2, t2 - 1); } });
       for (x = 5; x < W - 5; x += 4 + rint(7)) { // kaktusi
-        if (Math.abs(x - O2.x) < O2.r + 3) continue;
+        var nearO = false; for (var oq = 0; oq < cfg.oases.length; oq++) if (Math.abs(x - cfg.oases[oq].x) < cfg.oases[oq].r + 3) nearO = true;
+        if (nearO) continue;
         var t3 = topOf(x); if (t3 < 6 || g[t3 * W + x] !== SAND) continue;
         var chh = 3 + rint(4);
         for (a = 1; a <= chh; a++) g[(t3 - a) * W + x] = PLANT;
@@ -1577,16 +1604,16 @@ function createSim(W, H, seedVal) {
       }
       return -1;
     }
-    for (k = 0; k < P.sheep && tries < 300; tries++) { x = 6 + rint(W - 12); var s1 = standable(x); if (s1 > 0 && addEnt(SHEEP, x, s1 - 1)) k++; }
+    for (k = 0; k < P.sheep && tries < 600; tries++) { x = 6 + rint(W - 12); var s1 = standable(x); if (s1 > 0 && addEnt(SHEEP, x, s1 - 1)) k++; }
     tries = 0;
-    for (k = 0; k < P.wolf && tries < 300; tries++) { x = 6 + rint(W - 12); var s2 = standable(x); if (s2 > 0 && addEnt(WOLF, x, s2 - 1)) k++; }
+    for (k = 0; k < P.wolf && tries < 600; tries++) { x = 6 + rint(W - 12); var s2 = standable(x); if (s2 > 0 && addEnt(WOLF, x, s2 - 1)) k++; }
     tries = 0;
     for (k = 0; k < P.dwarf && tries < 300; tries++) { x = 8 + rint(W - 16); var s3 = standable(x); if (s3 > 0 && addEnt(DWARF, x, s3 - 1)) k++; }
     tries = 0;
-    var wl = SEA || (map === 'ice' ? cfg.lake.top + 2 : (map === 'desert' ? cfg.oasis.rim + 2 : 0));
-    if (P.fish === 0 && map === 'desert') P.fish = 3;
-    if (P.fish === 0 && map === 'ice') P.fish = 8;
-    if (wl) for (k = 0; k < P.fish && tries < 500; tries++) {
+    var wl = SEA || (map === 'ice' ? cfg.lakes[0].top + 2 : (map === 'desert' ? cfg.oases[0].rim + 2 : 0));
+    if (P.fish === 0 && map === 'desert') P.fish = 3 * M;
+    if (P.fish === 0 && map === 'ice') P.fish = 8 * M;
+    if (wl) for (k = 0; k < P.fish && tries < 900; tries++) {
       x = 3 + rint(W - 6); y = wl + 2 + rint(14);
       if (y < H && g[y * W + x] === WATER && addEnt(FISH, x, y)) k++;
     }
