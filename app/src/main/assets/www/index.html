@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f1a">
+<title>SandWorld</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="top">
+    <button id="bPlay" title="Pavza">⏸</button>
+    <button id="bSpeed" title="Hitrost">1×</button>
+    <input id="brush" type="range" min="1" max="14" value="3" title="Velikost čopiča">
+    <button id="bGen" title="Nov svet">🌍</button>
+    <button id="bClear" title="Pobriši">🗑️</button>
+    <button id="bSave" title="Shrani">💾</button>
+    <button id="bLoad" title="Naloži">📂</button>
+  </div>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="flash"></div>
+    <div id="hud"></div>
+    <div id="toast"></div>
+  </div>
+  <div id="bottom">
+    <div id="tabs"></div>
+    <div id="items"></div>
+  </div>
+</div>
+<script src="sim.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
