@@ -13,10 +13,9 @@
     <button id="bPlay" title="Pavza">⏸</button>
     <button id="bSpeed" title="Hitrost">1×</button>
     <input id="brush" type="range" min="1" max="14" value="3" title="Velikost čopiča">
-    <button id="bGen" title="Nov svet">🌍</button>
-    <button id="bClear" title="Pobriši">🗑️</button>
-    <button id="bSave" title="Shrani">💾</button>
-    <button id="bLoad" title="Naloži">📂</button>
+    <button id="bView" title="Pogled">🏞️</button>
+    <button id="bMaps" title="Mape">🗺️</button>
+    <button id="bMenu" title="Meni">☰</button>
   </div>
   <div id="stage">
     <canvas id="cv"></canvas>
@@ -29,7 +28,17 @@
     <div id="items"></div>
   </div>
 </div>
+<div id="menu" class="sheet hidden"></div>
+<div id="loading">
+  <div class="lbox">
+    <div class="ltitle">SandWorld</div>
+    <div class="lbar"><div id="lfill"></div></div>
+    <div id="lmsg">Nalagam …</div>
+  </div>
+</div>
 <script src="sim.js"></script>
+<script src="sim_top.js"></script>
+<script src="icons.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

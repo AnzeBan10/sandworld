@@ -6,6 +6,13 @@ Igra je napisana v HTML5/JS in zapakirana v Android APK (WebView). APK se zgradi
 ## Prenos
 Najnovejši APK: `https://github.com/<uporabnik>/<repo>/releases/latest/download/SandWorld.apk`
 
+## Novosti
+- **Dva pogleda**: stranski (kot sand:box) in **ptičji pogled** (kot WorldBox) – preklopiš v meniju ali z gumbom 🏞️/🛰️
+- **18 map** (9 za vsak pogled): otoki, ravnica, gore, puščava, led, vulkan, džungla, jame, peskovnik; otočje, celina, ravnica z reko, puščava, led, vulkan, džungla, ocean, travnik
+- Pixel-art slikice za vse snovi, bitja in moči
+- Močnejše eksplozije: udarni val, kraterji, dim, podori nepodprtih konstrukcij; bombe in atomsko lahko **napolniš** (drži prst, spusti za met)
+- Nalagalni zaslon, nastavitev kakovosti (samodejno / hitro / srednje / lepo) in nadzor zmogljivosti proti trzanju
+
 ## Kaj je v igri
 - 33 snovi: pesek, zemlja, sol, sneg, pepel, premog, smodnik, seme, voda, slana voda, olje, lava, kislina, nitro, kri, para, dim, plin, ogenj, kamen, les, deske, listje, trava, rastlina, kovina, steklo, led, zid, TNT, vrvica, praznina, klon
 - Reakcije: lava + voda = kamen + para, ogenj gori les/olje/plin, kislina raztaplja, sol topi led, para se kondenzira v dež, drevesa rastejo iz semen, trava se širi ...

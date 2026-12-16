@@ -102,7 +102,7 @@ function createSim(W, H, seedVal) {
   function rint(n) { return (rnd() * n) | 0; }
 
   var S = {
-    W: W, H: H, g: g, lf: lf, ax: ax, ents: [], tribes: [], parts: [], bolts: [], pend: [],
+    W: W, H: H, g: g, lf: lf, ax: ax, ents: [], tribes: [], parts: [], bolts: [], pend: [], blasts: [], plumes: [], colQ: [],
     weather: { rain: 0, acid: 0, snow: 0 }, tornados: [], holes: [], quake: null,
     flash: 0, shake: 0, maxEnts: 260, count: [0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
     cap: { sheep: 40, wolf: 8, fish: 30 }, rnd: rnd, stats: { born: 0, died: 0, houses: 0, causes: {} }
@@ -225,6 +225,7 @@ function createSim(W, H, seedVal) {
       default: nt = r < 0.2 ? SMOKE : EMPTY;
     }
     putMk(i, nt);
+    if ((fuel === WOOD || fuel === PLANK) && rnd() < 0.25) queueCollapse(i % W, (i / W) | 0, 7);
   }
   function fireCell(i, x, y) {
     var fuel = ax[i], l = lf[i];
@@ -270,14 +271,14 @@ function createSim(W, H, seedVal) {
       }
     }
   }
-  function explode(cx, cy, r, opt) {
-    opt = opt || 0;
-    var r2 = r * r, nDeb = 0;
-    for (var dy = -r; dy <= r; dy++) {
+  function blastRing(cx, cy, r, opt, r0, r1) {
+    var rr1 = r1 * r1, inner = r0 < 0 ? -1 : r0 * r0, nDeb = 0, ri = Math.ceil(r1);
+    var maxDeb = r > 12 ? 70 : 28;
+    for (var dy = -ri; dy <= ri; dy++) {
       var y = cy + dy; if (y < 0 || y >= H) continue;
-      for (var dx = -r; dx <= r; dx++) {
+      for (var dx = -ri; dx <= ri; dx++) {
         var x = cx + dx; if (x < 0 || x >= W) continue;
-        var d2 = dx * dx + dy * dy; if (d2 > r2) continue;
+        var d2 = dx * dx + dy * dy; if (d2 > rr1 || d2 <= inner) continue;
         var i = y * W + x, t = g[i];
         if (t === WALL || t === VOID || t === CLONE) continue;
         var d = Math.sqrt(d2) / r;
@@ -296,19 +297,28 @@ function createSim(W, H, seedVal) {
           var kk = KIND[t];
           if (kk === K_SOL || kk === K_POW) {
             if (rnd() < p) {
-              if (nDeb < 90 && kk === K_POW ? rnd() < 0.25 : (nDeb < 90 && rnd() < 0.08)) {
+              if (nDeb < maxDeb && (kk === K_POW ? rnd() < 0.3 : rnd() < 0.12)) {
                 nDeb++; spawnDebris(x, y, (t === STONE || t === GLASS || t === ICE) ? SAND : t, dx, dy, d);
               }
               putMk(i, EMPTY);
             } else if (IGN[t] > 0 && rnd() < 0.5) ignite(i, t);
           } else if (kk === K_LIQ) {
-            if (t === WATER || t === SWATER || t === BLOOD) { if (rnd() < p * 1.5) putMk(i, STEAM); }
-            else if (rnd() < p) putMk(i, EMPTY);
+            if (t === WATER || t === SWATER || t === BLOOD) {
+              if (rnd() < p * 1.5) {
+                if (nDeb < maxDeb && rnd() < 0.2) { nDeb++; spawnDebris(x, y, t, dx, dy, d); putMk(i, EMPTY); }
+                else putMk(i, STEAM);
+              }
+            } else if (rnd() < p) {
+              if (nDeb < maxDeb && rnd() < 0.2) { nDeb++; spawnDebris(x, y, t, dx, dy, d); }
+              putMk(i, EMPTY);
+            }
           } else if (kk === K_GAS) { if (rnd() < p) putMk(i, EMPTY); }
           else if (t === EMPTY && rnd() < 0.05 * (1 - d)) { g[i] = FIRE; lf[i] = 5 + rint(10); ax[i] = 0; mk[i] = tag; }
         }
       }
     }
+  }
+  function finishBlast(cx, cy, r, opt) {
     if (opt === 2) { // meteor: lava jedro
       for (var yy = cy - 1; yy <= cy + 2; yy++) for (var xx = cx - 2; xx <= cx + 2; xx++) {
         if (xx < 0 || xx >= W || yy < 0 || yy >= H) continue;
@@ -316,9 +326,46 @@ function createSim(W, H, seedVal) {
         if (g[ii] === 0 || KIND[g[ii]] === K_GAS) { if (rnd() < 0.6) putMk(ii, rnd() < 0.7 ? LAVA : STONE); }
       }
     }
+    if (r >= 8) S.plumes.push({ x: cx, y: cy, t: 0, r: r, o: opt });
+    if (r >= 5) queueCollapse(cx, cy, r + 4);
+  }
+  function explode(cx, cy, r, opt) {
+    opt = opt || 0;
     hurtArea(cx, cy, r, r * 7, true);
     S.flash = Math.max(S.flash, Math.min(14, r));
     S.shake = Math.max(S.shake, Math.min(30, r * 1.5));
+    if (r <= 5) { blastRing(cx, cy, r, opt, -1, r); finishBlast(cx, cy, r, opt); return; }
+    var b = { x: cx, y: cy, r: r, o: opt, cur: 0, sp: Math.max(1.6, r / 13) };
+    S.blasts.push(b);
+    if (S.blasts.length > 12) { var ob = S.blasts.shift(); blastRing(ob.x, ob.y, ob.r, ob.o, ob.cur <= 0 ? -1 : ob.cur, ob.r); finishBlast(ob.x, ob.y, ob.r, ob.o); }
+  }
+  function updateBlasts() {
+    var B = S.blasts;
+    for (var k = B.length - 1; k >= 0; k--) {
+      var b = B[k], nr = Math.min(b.r, b.cur + b.sp);
+      blastRing(b.x, b.y, b.r, b.o, b.cur <= 0 ? -1 : b.cur, nr);
+      b.cur = nr;
+      if (nr >= b.r) { B.splice(k, 1); finishBlast(b.x, b.y, b.r, b.o); }
+    }
+  }
+  function updatePlumes() {
+    var P = S.plumes;
+    for (var k = P.length - 1; k >= 0; k--) {
+      var p = P[k]; p.t++;
+      var life = 40 + p.r * 3;
+      if (p.t > life) { P.splice(k, 1); continue; }
+      var rise = Math.min(p.t * 0.5, p.r * 2.2), capR = Math.min(p.r * 0.55, 2 + p.t * 0.15);
+      var nuke = p.o === 1, n, xx, yy, i;
+      for (n = 0; n < (nuke ? 3 : 1); n++) {
+        xx = p.x + rint(3) - 1; yy = Math.round(p.y - rnd() * rise);
+        if (xx >= 0 && xx < W && yy >= 0 && yy < H) { i = yy * W + xx; if (g[i] === 0) { if (nuke && rnd() < 0.35) { g[i] = FIRE; lf[i] = 6 + rint(10); ax[i] = 0; mk[i] = tag; } else putMk(i, SMOKE); } }
+      }
+      for (n = 0; n < (nuke ? 4 : 1); n++) {
+        var a = rnd() * 6.2832, rr = capR * (0.6 + rnd() * 0.4);
+        xx = Math.round(p.x + Math.cos(a) * rr); yy = Math.round(p.y - rise + Math.sin(a) * rr * 0.55);
+        if (xx >= 0 && xx < W && yy >= 0 && yy < H) { i = yy * W + xx; if (g[i] === 0) { if (nuke && rnd() < 0.25) { g[i] = FIRE; lf[i] = 6 + rint(10); ax[i] = 0; mk[i] = tag; } else putMk(i, SMOKE); } }
+      }
+    }
   }
   function runPending() {
     var P = S.pend, n = 0;
@@ -328,11 +375,67 @@ function createSim(W, H, seedVal) {
     }
   }
 
+  // ---- podori (nepodprte konstrukcije padejo)
+  var STRUCT = new Uint8Array(N);
+  [STONE, WOOD, PLANK, METAL, GLASS, ICE, LEAF, PLANT, TNT].forEach(function (e) { STRUCT[e] = 1; });
+  var vis = new Int32Array(NC), anch = new Int32Array(NC), qbuf = new Int32Array(NC), visTag = 0;
+  function anchorCell(i, x, y) {
+    if (y >= H - 1) return true;
+    var j, t;
+    if (y > 0) { t = g[i - W]; if (t === WALL || t === VOID || t === CLONE || t === GRASS || KIND[t] === K_POW) return true; }
+    t = g[i + W]; if (t === WALL || t === VOID || t === CLONE || t === GRASS || KIND[t] === K_POW) return true;
+    if (x > 0) { t = g[i - 1]; if (t === WALL || t === VOID || t === CLONE || t === GRASS || KIND[t] === K_POW) return true; }
+    if (x < W - 1) { t = g[i + 1]; if (t === WALL || t === VOID || t === CLONE || t === GRASS || KIND[t] === K_POW) return true; }
+    return false;
+  }
+  function collapse(cx, cy, r) {
+    var x0 = Math.max(0, cx - r), x1 = Math.min(W - 1, cx + r), y0 = Math.max(0, cy - r), y1 = Math.min(H - 2, cy + r);
+    visTag++;
+    var budget = 1100 - S.parts.length;
+    for (var y = y1; y >= y0; y--) for (var x = x0; x <= x1; x++) {
+      var s = y * W + x;
+      if (!STRUCT[g[s]] || vis[s] === visTag) continue;
+      var head = 0, tail = 0, anchored = anch[s] === visTag;
+      qbuf[tail++] = s; vis[s] = visTag;
+      while (head < tail && !anchored) {
+        var c = qbuf[head++], px = c % W, py = (c / W) | 0;
+        if (anchorCell(c, px, py)) { anchored = true; break; }
+        if (tail > 650) { anchored = true; break; }
+        var nj;
+        if (py > 0) { nj = c - W; if (STRUCT[g[nj]]) { if (anch[nj] === visTag) { anchored = true; break; } if (vis[nj] !== visTag) { vis[nj] = visTag; qbuf[tail++] = nj; } } }
+        if (py < H - 1) { nj = c + W; if (STRUCT[g[nj]]) { if (anch[nj] === visTag) { anchored = true; break; } if (vis[nj] !== visTag) { vis[nj] = visTag; qbuf[tail++] = nj; } } }
+        if (px > 0) { nj = c - 1; if (STRUCT[g[nj]]) { if (anch[nj] === visTag) { anchored = true; break; } if (vis[nj] !== visTag) { vis[nj] = visTag; qbuf[tail++] = nj; } } }
+        if (px < W - 1) { nj = c + 1; if (STRUCT[g[nj]]) { if (anch[nj] === visTag) { anchored = true; break; } if (vis[nj] !== visTag) { vis[nj] = visTag; qbuf[tail++] = nj; } } }
+      }
+      var m;
+      if (anchored) { for (m = 0; m < tail; m++) anch[qbuf[m]] = visTag; }
+      else if (tail <= budget) {
+        budget -= tail;
+        for (m = 0; m < tail; m++) {
+          var cc = qbuf[m], el = g[cc];
+          S.parts.push({ x: (cc % W) + 0.5, y: ((cc / W) | 0) + 0.5, vx: (rnd() - 0.5) * 0.25, vy: 0, el: el, k: 0, life: 400 });
+          g[cc] = EMPTY; lf[cc] = 0; ax[cc] = 0; mk[cc] = tag;
+        }
+        if (tail > 8) S.shake = Math.max(S.shake, Math.min(10, tail / 15));
+      }
+    }
+  }
+  function queueCollapse(x, y, r) {
+    var Q = S.colQ;
+    if (Q.length > 10) return;
+    for (var k = 0; k < Q.length; k++) if (Math.abs(Q[k].x - x) < 5 && Math.abs(Q[k].y - y) < 5 && Q[k].r >= r) return;
+    Q.push({ x: x, y: y, r: r, t: frame + 6 });
+  }
+  function updateCollapse() {
+    var Q = S.colQ;
+    if (Q.length && Q[0].t <= frame && (frame & 3) === 0) { var q = Q.shift(); collapse(q.x, q.y, q.r); }
+  }
+
   // ---- delci (naplavine, meteorji, bombe)
   function spawnDebris(x, y, el, dx, dy, d) {
-    if (S.parts.length > 500) return;
-    var m = Math.max(Math.sqrt(dx * dx + dy * dy), 0.5), sp = 1.2 + rnd() * 2.4;
-    S.parts.push({ x: x, y: y, vx: (dx / m) * sp + (rnd() - 0.5), vy: (dy / m) * sp - 1 - rnd(), el: el, k: 0, life: 200 });
+    if (S.parts.length > 800) return;
+    var m = Math.max(Math.sqrt(dx * dx + dy * dy), 0.5), sp = 1.2 + rnd() * 2.6;
+    S.parts.push({ x: x, y: y, vx: (dx / m) * sp + (rnd() - 0.5), vy: (dy / m) * sp - 1 - rnd(), el: el, k: 0, life: 220 });
   }
   function updateParts() {
     var P = S.parts;
@@ -346,7 +449,10 @@ function createSim(W, H, seedVal) {
         if (cy >= H) { hit = true; break; }
         if (cy >= 0) {
           var t = g[cy * W + cx];
-          if (t !== 0 && KIND[t] !== K_GAS) { hit = true; break; }
+          if (t !== 0 && KIND[t] !== K_GAS) {
+            if (KIND[t] === K_LIQ && !p.k && KIND[p.el] !== K_LIQ) { p.vy *= 0.92; p.vx *= 0.9; }
+            else { hit = true; break; }
+          }
         }
         p.x = nx; p.y = ny;
         if (p.k === 1 && cy >= 0 && g[cy * W + cx] === 0 && rnd() < 0.7) { g[cy * W + cx] = FIRE; lf[cy * W + cx] = 8 + rint(12); ax[cy * W + cx] = 0; mk[cy * W + cx] = tag; }
@@ -360,6 +466,7 @@ function createSim(W, H, seedVal) {
         else if (lx >= 0 && lx < W && ly >= 0 && ly < H) {
           var li = ly * W + lx;
           if (g[li] === 0 || KIND[g[li]] === K_GAS) putMk(li, p.el);
+          else if (KIND[g[li]] === K_LIQ && KIND[p.el] !== K_LIQ) { var up = li - W; if (ly > 0 && g[up] === 0) putMk(up, p.el); }
         }
         continue;
       }
@@ -1165,7 +1272,10 @@ function createSim(W, H, seedVal) {
     frame++;
     tag = (tag % 255) + 1;
     runPending();
+    updateBlasts();
     updateParts();
+    updatePlumes();
+    updateCollapse();
     updateDisasters();
     var odd = (frame & 1) === 1, x, row;
     for (var y = H - 1; y >= 0; y--) {
@@ -1192,7 +1302,7 @@ function createSim(W, H, seedVal) {
   };
   S.clear = function () {
     g.fill(0); lf.fill(0); ax.fill(0); mk.fill(0);
-    S.ents.length = 0; S.tribes.length = 0; S.parts.length = 0; S.bolts.length = 0; S.pend.length = 0;
+    S.ents.length = 0; S.tribes.length = 0; S.parts.length = 0; S.bolts.length = 0; S.pend.length = 0; S.blasts.length = 0; S.plumes.length = 0; S.colQ.length = 0;
     S.tornados.length = 0; S.holes.length = 0; S.quake = null; S.nextTribe = 0;
     S.weather.rain = S.weather.acid = S.weather.snow = 0;
     for (var k = 0; k < S.count.length; k++) S.count[k] = 0;
@@ -1217,66 +1327,269 @@ function createSim(W, H, seedVal) {
   S.initLife = initLife;
   S.surfaceY = surfaceY;
 
-  // ------------------------------------------------------------------ generator sveta
-  S.generate = function (sd) {
+  // ------------------------------------------------------------------ generator sveta (9 map)
+  var MAPS = [
+    { id: 'islands', n: 'Otoki', ic: '🏝️' }, { id: 'plains', n: 'Ravnica', ic: '🌾' }, { id: 'mountains', n: 'Gore', ic: '🏔️' },
+    { id: 'desert', n: 'Puščava', ic: '🏜️' }, { id: 'ice', n: 'Led', ic: '🧊' }, { id: 'volcano', n: 'Vulkan', ic: '🌋' },
+    { id: 'jungle', n: 'Džungla', ic: '🌴' }, { id: 'caves', n: 'Jame', ic: '🕳️' }, { id: 'sandbox', n: 'Peskovnik', ic: '📦' }
+  ];
+  S.MAPS = MAPS;
+  S.generate = function (sd, map) {
     if (sd) rs = sd | 0;
+    map = map || 'islands';
     S.clear();
     var nv = [], i;
     for (i = 0; i < 80; i++) nv.push(rnd());
     function vn(x) { var xi = Math.floor(x), f = x - xi, a = nv[xi & 63], b = nv[(xi + 1) & 63], t = f * f * (3 - 2 * f); return a + (b - a) * t; }
     function fn(x) { return 0.5 * vn(x * 0.03) + 0.25 * vn(x * 0.07 + 10) + 0.15 * vn(x * 0.15 + 20) + 0.1 * vn(x * 0.3 + 30); }
     function sstep(a, b, v) { var t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); }
-    var SEA = Math.floor(H * 0.62), ground = [], x, y;
-    var peaks = [];
-    for (i = 0; i < 2; i++) peaks.push({ c: W * (0.22 + rnd() * 0.56), w: 5 + rnd() * 6, h: 0.05 + rnd() * 0.07 });
-    for (x = 0; x < W; x++) {
-      var cont = sstep(0.07, 0.30, x / W) * sstep(0.07, 0.30, 1 - x / W);
-      var yf = 0.74 - cont * (0.12 + 0.07 * fn(x));
-      for (i = 0; i < peaks.length; i++) { var dd = (x - peaks[i].c) / peaks[i].w; yf -= peaks[i].h * Math.exp(-dd * dd) * cont; }
-      ground.push(Math.max(8, Math.min(H - 6, Math.round(H * yf))));
+    function gauss(x, c, w) { var d = (x - c) / w; return Math.exp(-d * d); }
+    var ground = [], x, y, n, a, b, bx, by, SEA = 0, mat, lavaDeep = true;
+    var P = { tree: 0.2, gap: 4, treeOn: GRASS, sheep: 6, wolf: 2, fish: 12, dwarf: 0, ores: 14 };
+    var cfg = {};
+    var hx = function (v) { return Math.max(8, Math.min(H - 6, Math.round(H * v))); };
+    switch (map) {
+      case 'plains': {
+        SEA = Math.floor(H * 0.655);
+        var rv = [W * (0.15 + rnd() * 0.2), W * (0.55 + rnd() * 0.3)];
+        for (x = 0; x < W; x++) {
+          var dip = 0.085 * (gauss(x, rv[0], 4.5) + gauss(x, rv[1], 5.5));
+          ground.push(hx(0.62 + 0.035 * (fn(x) - 0.5) * 2 + dip));
+        }
+        mat = function (x, y, yG, d) { if (yG > SEA - 2) return d < 3 ? SAND : (d < 6 ? DIRT : STONE); return d === 0 ? GRASS : (d <= 4 ? DIRT : STONE); };
+        P.tree = 0.34; P.gap = 3; P.sheep = 10; P.wolf = 2; P.fish = 10;
+        break;
+      }
+      case 'mountains': {
+        SEA = Math.floor(H * 0.71);
+        var pk2 = [W * (0.15 + rnd() * 0.15), W * (0.45 + rnd() * 0.1), W * (0.75 + rnd() * 0.12)];
+        for (x = 0; x < W; x++) {
+          var rdg = Math.max(0, Math.min(1, (fn(x * 1.4) - 0.34) * 2.4));
+          var yf = 0.78 - 0.20 * rdg;
+          for (i = 0; i < 3; i++) yf -= (0.30 + 0.05 * (i & 1)) * gauss(x, pk2[i], 10 + 3 * i);
+          ground.push(hx(yf));
+        }
+        mat = function (x, y, yG, d) {
+          if (yG > SEA - 2) return d < 3 ? SAND : (d < 6 ? DIRT : STONE);
+          if (yG < H * 0.40) return d < 4 ? SNOW : STONE;
+          if (yG < H * 0.52) return STONE;
+          return d === 0 ? GRASS : (d <= 3 ? DIRT : STONE);
+        };
+        P.tree = 0.26; P.sheep = 5; P.wolf = 3; P.fish = 6; P.ores = 22;
+        break;
+      }
+      case 'desert': {
+        var ph = rnd() * 6;
+        for (x = 0; x < W; x++) ground.push(hx(0.64 + 0.03 * Math.sin(x * 0.085 + ph) + 0.022 * Math.sin(x * 0.21 + ph * 2) + 0.03 * (fn(x) - 0.5) * 2));
+        var ox = Math.floor(W * (0.3 + rnd() * 0.4)), OR = 11, rim = H;
+        for (x = ox - OR; x <= ox + OR; x++) if (x >= 0 && x < W) rim = Math.min(rim, ground[x]);
+        cfg.oasis = { x: ox, r: OR, rim: rim };
+        for (x = ox - OR + 2; x <= ox + OR - 2; x++) if (x >= 0 && x < W) ground[x] = rim + Math.round(4.5 * (1 - Math.pow((x - ox) / (OR - 2), 2)));
+        mat = function (x, y, yG, d) {
+          var oa = cfg.oasis;
+          if (Math.abs(x - oa.x) <= oa.r) return d === 0 ? GRASS : (d < 6 ? DIRT : STONE);
+          return d < 9 + (x % 3) ? SAND : STONE;
+        };
+        P.tree = 0; P.sheep = 2; P.wolf = 1; P.fish = 0; P.ores = 20;
+        break;
+      }
+      case 'ice': {
+        var lx = Math.floor(W * (0.25 + rnd() * 0.3)), lw = Math.floor(W * 0.22);
+        cfg.lake = { x0: lx, x1: lx + lw, top: Math.floor(H * 0.64) };
+        for (x = 0; x < W; x++) {
+          var gy = hx(0.62 + 0.04 * (fn(x) - 0.5) * 2 - 0.06 * gauss(x, W * 0.88, 14));
+          if (x >= lx && x <= lx + lw) { var u = (x - lx) / lw; gy = cfg.lake.top + 3 + Math.round(8 * Math.sin(u * Math.PI)); }
+          ground.push(gy);
+        }
+        mat = function (x, y, yG, d) { return d < 4 ? SNOW : (d < 9 ? ICE : STONE); };
+        P.tree = 0.07; P.treeOn = SNOW; P.sheep = 3; P.wolf = 4; P.fish = 0; P.ores = 14;
+        break;
+      }
+      case 'volcano': {
+        SEA = Math.floor(H * 0.69);
+        var vc = Math.floor(W * (0.4 + rnd() * 0.2)), vw = W * 0.17;
+        for (x = 0; x < W; x++) ground.push(hx(0.69 + 0.045 * (fn(x) - 0.5) * 2 - 0.32 * gauss(x, vc, vw)));
+        var peak = H; for (x = 0; x < W; x++) peak = Math.min(peak, ground[x]);
+        var cr = Math.max(5, Math.round(W * 0.04));
+        for (x = vc - cr; x <= vc + cr; x++) if (x >= 0 && x < W) ground[x] = peak + 5 + Math.round(8 * (1 - Math.pow((x - vc) / cr, 2)));
+        cfg.vol = { c: vc, cr: cr, peak: peak };
+        mat = function (x, y, yG, d) {
+          if (yG > SEA - 2) return d < 3 ? SAND : (d < 6 ? DIRT : STONE);
+          if (yG < H * 0.66) return (d < 2 && Math.abs(x - cfg.vol.c) > cfg.vol.cr + 1) ? ASH : STONE;
+          return d === 0 ? GRASS : (d <= 3 ? DIRT : STONE);
+        };
+        P.tree = 0.18; P.sheep = 3; P.wolf = 1; P.fish = 6; P.ores = 16;
+        break;
+      }
+      case 'jungle': {
+        SEA = Math.floor(H * 0.612);
+        for (x = 0; x < W; x++) ground.push(hx(0.60 + 0.07 * (fn(x) - 0.5) * 2 + 0.012 * Math.sin(x * 0.2)));
+        mat = function (x, y, yG, d) { if (yG > SEA - 1) return d < 2 ? SAND : (d < 6 ? DIRT : STONE); return d === 0 ? GRASS : (d <= 5 ? DIRT : STONE); };
+        P.tree = 0.62; P.gap = 3; P.sheep = 4; P.wolf = 3; P.fish = 10; P.ores = 14;
+        break;
+      }
+      case 'caves': {
+        var base = Math.floor(H * 0.30);
+        for (x = 0; x < W; x++) ground.push(hx((base + (fn(x) - 0.5) * H * 0.05) / H));
+        mat = function (x, y, yG, d) { return d === 0 ? GRASS : (d < 4 ? DIRT : STONE); };
+        P.tree = 0.15; P.sheep = 3; P.wolf = 1; P.fish = 0; P.dwarf = 3; P.ores = 40;
+        break;
+      }
+      case 'sandbox': {
+        for (x = 0; x < W; x++) ground.push(hx(0.90));
+        mat = function (x, y, yG, d) { return d < 3 ? DIRT : STONE; };
+        P.tree = 0; P.sheep = 0; P.wolf = 0; P.fish = 0; P.ores = 0; lavaDeep = false;
+        break;
+      }
+      default: { // otoki
+        map = 'islands';
+        SEA = Math.floor(H * 0.62);
+        var peaks = [];
+        for (i = 0; i < 2; i++) peaks.push({ c: W * (0.22 + rnd() * 0.56), w: 5 + rnd() * 6, h: 0.05 + rnd() * 0.07 });
+        for (x = 0; x < W; x++) {
+          var cont = sstep(0.07, 0.30, x / W) * sstep(0.07, 0.30, 1 - x / W);
+          var yf2 = 0.74 - cont * (0.12 + 0.07 * fn(x));
+          for (i = 0; i < peaks.length; i++) { var dd = (x - peaks[i].c) / peaks[i].w; yf2 -= peaks[i].h * Math.exp(-dd * dd) * cont; }
+          ground.push(hx(yf2));
+        }
+        mat = function (x, y, yG, d) {
+          var beach = yG > SEA - 3, mount = yG < H * 0.50, snowy = yG < H * 0.45;
+          if (beach) return d < 4 ? SAND : (d < 7 ? DIRT : STONE);
+          if (mount) return (snowy && d < 3) ? SNOW : STONE;
+          return d === 0 ? GRASS : (d <= 3 + (x % 3) ? DIRT : STONE);
+        };
+      }
     }
+    // zapolni stolpce
     for (x = 0; x < W; x++) {
-      var yG = ground[x], beach = yG > SEA - 3, mount = yG < H * 0.50, snowy = yG < H * 0.45;
-      var dirtD = 3 + rint(3);
+      var yG = ground[x];
       for (y = yG; y < H; y++) {
-        var d = y - yG, m;
-        if (beach) m = d < 4 ? SAND : (d < 7 ? DIRT : STONE);
-        else if (mount) m = (snowy && d < 3) ? SNOW : STONE;
-        else m = d === 0 ? GRASS : (d <= dirtD ? DIRT : STONE);
-        if (m === STONE && y > H * 0.95 && rnd() < 0.4) m = LAVA;
+        var m = mat(x, y, yG, y - yG);
+        if (m === STONE && lavaDeep && y > H * 0.95 && rnd() < 0.4) m = LAVA;
         g[y * W + x] = m;
       }
-      for (y = SEA; y < yG; y++) g[y * W + x] = WATER;
+      if (SEA) for (y = SEA; y < yG; y++) g[y * W + x] = WATER;
     }
-    // rude in jame
-    var n, bx, by, a, b;
-    for (n = 0; n < 14; n++) {
+    // rude
+    for (n = 0; n < P.ores; n++) {
       bx = rint(W); by = (H * 0.66 + rnd() * H * 0.3) | 0;
       var el = rnd() < 0.6 ? COAL : METAL, rr = 1 + rint(3);
       for (a = -rr; a <= rr; a++) for (b = -rr; b <= rr; b++) {
         if (a * a + b * b <= rr * rr + 1 && bx + a >= 0 && bx + a < W && by + b < H && g[(by + b) * W + bx + a] === STONE) g[(by + b) * W + bx + a] = el;
       }
     }
-    for (n = 0; n < 4; n++) {
+    // jame z vodo / lavo / oljem
+    var nCav = map === 'caves' ? 0 : (map === 'sandbox' ? 0 : 4);
+    for (n = 0; n < nCav; n++) {
       bx = 14 + rint(W - 28); by = (H * 0.7 + rnd() * H * 0.2) | 0;
-      var rx = 5 + rint(7), ry = 3 + rint(4), fill = rnd() < 0.3 ? WATER : (rnd() < 0.2 ? LAVA : EMPTY);
+      var rx = 5 + rint(7), ry = 3 + rint(4), fill = rnd() < 0.3 ? WATER : (rnd() < 0.25 ? LAVA : (map === 'desert' && rnd() < 0.7 ? OIL : EMPTY));
       for (a = -rx; a <= rx; a++) for (b = -ry; b <= ry; b++) {
-        if ((a * a) / (rx * rx) + (b * b) / (ry * ry) <= 1 && by + b < H - 2 && g[(by + b) * W + bx + a] === STONE) g[(by + b) * W + bx + a] = (b > 0 && fill !== EMPTY) ? fill : EMPTY;
+        if ((a * a) / (rx * rx) + (b * b) / (ry * ry) <= 1 && by + b < H - 2 && bx + a >= 0 && bx + a < W && g[(by + b) * W + bx + a] === STONE) g[(by + b) * W + bx + a] = (b > 0 && fill !== EMPTY) ? fill : EMPTY;
+      }
+    }
+    if (map === 'desert') { // naftni žepi
+      for (n = 0; n < 3; n++) {
+        bx = 12 + rint(W - 24); by = (H * 0.76 + rnd() * H * 0.14) | 0;
+        for (a = -6; a <= 6; a++) for (b = -2; b <= 2; b++) if (bx + a >= 0 && bx + a < W && by + b < H - 1 && g[(by + b) * W + bx + a] === STONE && (a * a) / 36 + (b * b) / 4 <= 1) g[(by + b) * W + bx + a] = OIL;
+      }
+    }
+    // jamski sistem
+    if (map === 'caves') {
+      var y0 = ground[0] + 8, rh = H - 5 - y0, cw = W, ca = new Uint8Array(cw * rh), cb = new Uint8Array(cw * rh), it, cx2, cy2;
+      for (i = 0; i < ca.length; i++) ca[i] = rnd() < 0.5 ? 1 : 0;
+      for (it = 0; it < 5; it++) {
+        for (cy2 = 0; cy2 < rh; cy2++) for (cx2 = 0; cx2 < cw; cx2++) {
+          var cnt = 0;
+          for (a = -1; a <= 1; a++) for (b = -1; b <= 1; b++) {
+            var qx = cx2 + a, qy = cy2 + b;
+            cnt += (qx < 0 || qx >= cw || qy < 0 || qy >= rh) ? 1 : ca[qy * cw + qx];
+          }
+          cb[cy2 * cw + cx2] = cnt >= 5 ? 1 : 0;
+        }
+        var tmpc = ca; ca = cb; cb = tmpc;
+      }
+      for (cy2 = 0; cy2 < rh; cy2++) for (cx2 = 0; cx2 < cw; cx2++) if (!ca[cy2 * cw + cx2]) g[(y0 + cy2) * W + cx2] = EMPTY;
+      for (n = 0; n < 4; n++) { // jaški od površja
+        var sxx = 10 + rint(W - 20);
+        for (y = ground[sxx]; y < y0 + 14; y++) for (a = -1; a <= 1; a++) if (g[y * W + sxx + a] !== EMPTY) g[y * W + sxx + a] = EMPTY;
+      }
+      for (n = 0; n < 6; n++) { // bazeni
+        bx = 6 + rint(W - 12); by = y0 + 10 + rint(rh - 20);
+        var liq = by > H * 0.84 ? LAVA : WATER;
+        for (a = -7; a <= 7; a++) for (b = 0; b <= 6; b++) {
+          var fx = bx + a, fy = by + b;
+          if (fx >= 0 && fx < W && fy < H - 2 && g[fy * W + fx] === EMPTY && a * a + b * b * 2 <= 50) g[fy * W + fx] = liq;
+        }
+      }
+      for (x = 0; x < W; x++) for (y = H - 4; y < H; y++) if (g[y * W + x] === EMPTY || g[y * W + x] === WATER) g[y * W + x] = STONE;
+    }
+    // vulkan
+    if (map === 'volcano') {
+      var V = cfg.vol;
+      for (x = V.c - V.cr; x <= V.c + V.cr; x++) if (x >= 0 && x < W) for (y = V.peak + 9; y < ground[x]; y++) g[y * W + x] = LAVA;
+      for (y = ground[V.c]; y < H * 0.9; y++) for (a = -1; a <= 1; a++) g[y * W + V.c + a] = LAVA;
+    }
+    // oaza
+    if (map === 'desert') {
+      var O = cfg.oasis;
+      for (x = O.x - O.r + 3; x <= O.x + O.r - 3; x++) if (x >= 0 && x < W) for (y = O.rim + 2; y < ground[x]; y++) g[y * W + x] = WATER;
+    }
+    // zaledenelo jezero
+    if (map === 'ice') {
+      var L = cfg.lake;
+      for (x = L.x0; x <= L.x1; x++) {
+        for (y = L.top + 2; y < ground[x]; y++) g[y * W + x] = WATER;
+        for (y = L.top; y < L.top + 2 && y < ground[x]; y++) g[y * W + x] = ICE;
+        if (ground[x] > L.top + 2) { g[(L.top) * W + x] = ICE; }
+        for (y = ground[x]; y < ground[x] + 3; y++) g[y * W + x] = STONE;
       }
     }
     // drevesa
+    function topOf(xx) { for (var yy = 0; yy < H; yy++) { var t = g[yy * W + xx]; if (t !== EMPTY && KIND[t] !== K_GAS) return yy; } return -1; }
     var last = -9;
-    for (x = 4; x < W - 4; x++) {
-      if (x - last < 4) continue;
-      if (g[ground[x] * W + x] === GRASS && ground[x] > 5 && rnd() < 0.2) { if (growTree(x, ground[x] - 1)) last = x; }
+    if (P.tree > 0) for (x = 4; x < W - 4; x++) {
+      if (x - last < P.gap) continue;
+      var ty = topOf(x);
+      if (ty > 5 && g[ty * W + x] === P.treeOn && rnd() < P.tree) { if (growTree(x, ty - 1)) last = x; }
+    }
+    if (map === 'desert') {
+      var O2 = cfg.oasis;
+      for (n = 0; n < 4; n++) { x = O2.x - O2.r + 2 + rint(O2.r * 2 - 4); var t2 = topOf(x); if (t2 > 8 && g[t2 * W + x] === GRASS) growTree(x, t2 - 1); }
+      for (x = 5; x < W - 5; x += 4 + rint(7)) { // kaktusi
+        if (Math.abs(x - O2.x) < O2.r + 3) continue;
+        var t3 = topOf(x); if (t3 < 6 || g[t3 * W + x] !== SAND) continue;
+        var chh = 3 + rint(4);
+        for (a = 1; a <= chh; a++) g[(t3 - a) * W + x] = PLANT;
+        if (chh > 4) { g[(t3 - 3) * W + x - 1] = PLANT; g[(t3 - 4) * W + x - 1] = PLANT; }
+      }
+    }
+    if (map === 'jungle') for (x = 3; x < W - 3; x++) { // grmovje
+      var t4 = topOf(x); if (t4 < 4 || g[t4 * W + x] !== GRASS || g[(t4 - 1) * W + x] !== EMPTY || rnd() > 0.22) continue;
+      var bh = 1 + rint(3); for (a = 1; a <= bh; a++) if (g[(t4 - a) * W + x] === EMPTY) g[(t4 - a) * W + x] = PLANT;
     }
     // živali
     var tries = 0, k;
-    for (k = 0; k < 6 && tries < 200; tries++) { x = 6 + rint(W - 12); if (g[ground[x] * W + x] === GRASS && addEnt(SHEEP, x, ground[x] - 1)) k++; }
+    function standable(xx) {
+      for (var yy = 0; yy < H; yy++) {
+        var q = g[yy * W + xx];
+        if (q === EMPTY || KIND[q] === K_GAS || q === LEAF || q === PLANT || q === WOOD) continue;
+        return (yy < 3 || KIND[q] === K_LIQ) ? -1 : yy;
+      }
+      return -1;
+    }
+    for (k = 0; k < P.sheep && tries < 300; tries++) { x = 6 + rint(W - 12); var s1 = standable(x); if (s1 > 0 && addEnt(SHEEP, x, s1 - 1)) k++; }
     tries = 0;
-    for (k = 0; k < 2 && tries < 200; tries++) { x = 6 + rint(W - 12); if (g[ground[x] * W + x] === GRASS && addEnt(WOLF, x, ground[x] - 1)) k++; }
+    for (k = 0; k < P.wolf && tries < 300; tries++) { x = 6 + rint(W - 12); var s2 = standable(x); if (s2 > 0 && addEnt(WOLF, x, s2 - 1)) k++; }
     tries = 0;
-    for (k = 0; k < 12 && tries < 300; tries++) { x = 3 + rint(W - 6); y = SEA + 2 + rint(14); if (addEnt(FISH, x, y)) k++; }
+    for (k = 0; k < P.dwarf && tries < 300; tries++) { x = 8 + rint(W - 16); var s3 = standable(x); if (s3 > 0 && addEnt(DWARF, x, s3 - 1)) k++; }
+    tries = 0;
+    var wl = SEA || (map === 'ice' ? cfg.lake.top + 2 : (map === 'desert' ? cfg.oasis.rim + 2 : 0));
+    if (P.fish === 0 && map === 'desert') P.fish = 3;
+    if (P.fish === 0 && map === 'ice') P.fish = 8;
+    if (wl) for (k = 0; k < P.fish && tries < 500; tries++) {
+      x = 3 + rint(W - 6); y = wl + 2 + rint(14);
+      if (y < H && g[y * W + x] === WATER && addEnt(FISH, x, y)) k++;
+    }
     S.recount();
     for (var s = 0; s < 40; s++) S.step();
     for (var q = 0; q < S.ents.length; q++) { S.ents[q].age = 2000; }
@@ -1285,6 +1598,6 @@ function createSim(W, H, seedVal) {
   return S;
 }
 
-root.SandWorld = { createSim: createSim, EL: EL, NAMES: NAMES, T: T, TD: TD, TCOL: TCOL, N: N, KIND: KIND, DENS: DENS, CSOL: CSOL };
+root.SandWorld = { createSim: createSim, EL: EL, NAMES: NAMES, T: T, TD: TD, TCOL: TCOL, N: N, KIND: KIND, DENS: DENS, CSOL: CSOL, IGN: IGN, BURN: BURN, HARD: HARD, DISS: DISS, K_POW: K_POW, K_LIQ: K_LIQ, K_GAS: K_GAS, K_SOL: K_SOL };
 if (typeof module !== 'undefined' && module.exports) module.exports = root.SandWorld;
 })(typeof window !== 'undefined' ? window : globalThis);
