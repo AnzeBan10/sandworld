@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application'
 }
 
+def vcode = Integer.parseInt((project.findProperty('vc') ?: '1').toString())
+def vname = '1.' + vcode
+
 android {
     namespace 'com.sandworld.game'
     compileSdk 34
@@ -10,8 +13,8 @@ android {
         applicationId 'com.sandworld.game'
         minSdk 24
         targetSdk 34
-        versionCode (project.findProperty('vc') ?: '1').toString().toInteger()
-        versionName '1.' + (project.findProperty('vc') ?: '0')
+        versionCode vcode
+        versionName vname
     }
 
     signingConfigs {
