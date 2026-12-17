@@ -79,7 +79,7 @@ DISS[COAL] = 0.15; DISS[ASH] = 0.8; DISS[GUNP] = 0.5; DISS[SEED] = 0.8; DISS[TNT
 [STONE, WOOD, PLANK, LEAF, METAL, GLASS, WALL, TNT, FUSE].forEach(function (e) { STATIC[e] = 1; });
 
 // ------------------------------------------------------------------ bitja
-var HUMAN = 0, ELF = 1, ORC = 2, DWARF = 3, SHEEP = 4, WOLF = 5, FISH = 6;
+var HUMAN = 0, ELF = 1, ORC = 2, DWARF = 3, SHEEP = 4, WOLF = 5, FISH = 6, ZOMBIE = 7, TROLL = 8, DEMON = 9;
 var TD = [
   { n: 'Človek', hp: 30, sp: 6, h: 4, civ: 1, dmg: 4, life: 26000, sight: 16 },
   { n: 'Vilinec', hp: 24, sp: 5, h: 4, civ: 1, dmg: 3, life: 40000, sight: 18 },
@@ -87,7 +87,10 @@ var TD = [
   { n: 'Pritlikavec', hp: 38, sp: 8, h: 3, civ: 1, dmg: 5, life: 34000, sight: 14 },
   { n: 'Ovca', hp: 14, sp: 10, h: 2, civ: 0, dmg: 0, life: 30000, sight: 12 },
   { n: 'Volk', hp: 26, sp: 4, h: 2, civ: 0, dmg: 5, life: 30000, sight: 26 },
-  { n: 'Riba', hp: 5, sp: 5, h: 1, civ: 0, dmg: 0, life: 20000, sight: 6, swim: 1 }
+  { n: 'Riba', hp: 5, sp: 5, h: 1, civ: 0, dmg: 0, life: 20000, sight: 6, swim: 1 },
+  { n: 'Zombi', hp: 36, sp: 9, h: 4, civ: 0, mon: 1, dmg: 5, life: 60000, sight: 22 },
+  { n: 'Troll', hp: 90, sp: 8, h: 6, civ: 0, mon: 1, dmg: 10, life: 60000, sight: 20, regen: 1 },
+  { n: 'Demon', hp: 52, sp: 4, h: 4, civ: 0, mon: 1, dmg: 7, life: 60000, sight: 26, fire: 1 }
 ];
 var TCOL = [[224, 64, 64], [72, 112, 236], [238, 204, 52], [172, 84, 214], [62, 204, 204], [242, 140, 40], [242, 122, 184], [236, 236, 236]];
 var IDLE = 0, WALK = 1, CHASE = 2, FLEE = 3, GOTO = 4;
@@ -104,7 +107,7 @@ function createSim(W, H, seedVal) {
   var S = {
     W: W, H: H, g: g, lf: lf, ax: ax, ents: [], tribes: [], parts: [], bolts: [], pend: [], blasts: [], plumes: [], colQ: [],
     weather: { rain: 0, acid: 0, snow: 0 }, tornados: [], holes: [], quake: null,
-    flash: 0, shake: 0, maxEnts: Math.min(520, 260 * Math.max(1, Math.round(W / 130))), count: [0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
+    flash: 0, shake: 0, maxEnts: Math.min(900, 260 * Math.max(1, Math.round(W / 130))), count: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
     cap: { sheep: 40 * Math.max(1, Math.round(W / 130)), wolf: 8 * Math.max(1, Math.round(W / 130)), fish: 30 * Math.max(1, Math.round(W / 130)) }, rnd: rnd, stats: { born: 0, died: 0, houses: 0, causes: {} }
   };
   Object.defineProperty(S, 'frame', { get: function () { return frame; } });
@@ -661,7 +664,10 @@ function createSim(W, H, seedVal) {
     return false;
   }
   function hostile(a, o) {
-    if (!TD[a.t].civ) return false;
+    var ta = TD[a.t];
+    if (ta.mon) return o.t !== a.t && o.t !== FISH;   // pošasti napadajo vse, razen svoje vrste in rib
+    if (!ta.civ) return false;
+    if (TD[o.t].mon) return true;
     if (o.t === WOLF) return true;
     if (!TD[o.t].civ) return false;
     if (a.tribe === o.tribe) return false;
@@ -719,7 +725,10 @@ function createSim(W, H, seedVal) {
     if (e.dead) return;
     e.dead = 1; S.stats.died++;
     why = why || 'other'; S.stats.causes[why] = (S.stats.causes[why] || 0) + 1;
-    if (!silent) bleed(e);
+    if (!silent && !TD[e.t].mon) bleed(e);
+    if (e.infected && !silent && !TD[e.t].mon && e.t !== FISH && rnd() < 0.75) { // okuženi vstanejo kot zombiji
+      var z = addEnt(ZOMBIE, e.x, e.y, false); if (z) { z.hp = TD[ZOMBIE].hp * 0.6; S.stats.born--; }
+    }
   }
   function hurt(e, d, why) { if (e.dead) return; e.hp -= d; if (e.hp <= 0) die(e, false, why); }
   S.hurt = hurt;
@@ -757,6 +766,7 @@ function createSim(W, H, seedVal) {
       if (hot >= 1 || acid) hurt(e, 2, 'burn');
       return;
     }
+    if (td.fire) { hot = 0; e.burn = 0; }
     if (hot === 2) { die(e, true, 'lava'); return; }
     if (hot === 1 && e.burn < 200) e.burn = 200;
     if (acid) hurt(e, 2, 'acid');
@@ -964,7 +974,8 @@ function createSim(W, H, seedVal) {
       if (ad > td.sight || Math.abs(dy) > 12) continue;
       var d = ad + Math.abs(dy) * 0.5;
       if (e.t === WOLF) { if ((o.t === SHEEP || (TD[o.t].civ && e.energy < 35)) && d < fd) { fd = d; foe = o; } }
-      else if (e.t === SHEEP) { if ((o.t === WOLF || o.t === ORC) && d < fd) { fd = d; foe = o; } }
+      else if (td.mon) { if (hostile(e, o) && d < fd) { fd = d; foe = o; } }
+      else if (e.t === SHEEP) { if ((o.t === WOLF || o.t === ORC || TD[o.t].mon) && d < fd) { fd = d; foe = o; } }
       else if (td.civ) {
         if (hostile(e, o)) { if (d < fd && (o.t !== WOLF || (d < 6 && o.mode === CHASE))) { fd = d; foe = o; } }
         else if (o.t === e.t && o.tribe === e.tribe && d < 12) mate = o;
@@ -983,6 +994,11 @@ function createSim(W, H, seedVal) {
     if (e.t === WOLF) {
       if (foe) { e.mode = CHASE; e.target = foe; e.dir = foe.x >= ex ? 1 : -1; e.tmr = 12; return; }
       if (e.energy >= 110 && S.count[WOLF] < S.cap.wolf && rnd() < 0.5) { addEnt(WOLF, ex + e.dir, ey, true); e.energy -= 50; }
+      if (rnd() < 0.7) { e.mode = WALK; if (rnd() < 0.3) e.dir = -e.dir; } else e.mode = IDLE;
+      return;
+    }
+    if (td.mon) {
+      if (foe) { e.mode = CHASE; e.target = foe; e.dir = foe.x >= ex ? 1 : -1; e.tmr = 12; return; }
       if (rnd() < 0.7) { e.mode = WALK; if (rnd() < 0.3) e.dir = -e.dir; } else e.mode = IDLE;
       return;
     }
@@ -1031,13 +1047,18 @@ function createSim(W, H, seedVal) {
     if (!o || o.dead) { e.mode = IDLE; e.target = null; return; }
     var dx = o.x - e.x, dy = o.y - e.y;
     if (Math.abs(dx) <= 2 && Math.abs(dy) <= 3 && e.cd <= 0) {
-      hurt(o, td.dmg * (0.7 + rnd() * 0.6), 'fight');
-      e.cd = 30;
+      var dmg = td.dmg * (0.7 + rnd() * 0.6);
+      if (rnd() < 0.1) dmg *= 1.8; // kritični zadetek
+      if (e.t === ZOMBIE && !TD[o.t].mon && o.t !== FISH) o.infected = 1;
+      hurt(o, dmg, 'fight');
+      e.cd = e.t === TROLL ? 46 : 30;
       if (!o.dead) {
-        o.fvx = (dx >= 0 ? 1 : -1) * 1.6; o.fvy = -0.8;
+        if (e.t === DEMON) o.burn = Math.max(o.burn || 0, 110);
+        o.fvx = (dx >= 0 ? 1 : -1) * (e.t === TROLL ? 3.4 : 1.6); o.fvy = e.t === TROLL ? -1.4 : -0.8;
         if (rnd() < 0.5 && o.t !== FISH) { var bx = o.x, by = o.y - 1; if (bx >= 0 && bx < W && by >= 0 && g[by * W + bx] === 0) putMk(by * W + bx, BLOOD); }
-        if (TD[o.t].civ) { o.target = e; o.mode = CHASE; o.tmr = 20; }
+        if (TD[o.t].civ || TD[o.t].mon) { o.target = e; o.mode = CHASE; o.tmr = 20; }
         else if (o.t === SHEEP) { o.mode = FLEE; o.dir = dx >= 0 ? 1 : -1; o.tmr = 30; }
+        else if (o.t === WOLF) { o.target = e; o.mode = CHASE; o.tmr = 20; }
       } else if (e.t === WOLF) e.energy += 50;
     }
   }
@@ -1054,6 +1075,7 @@ function createSim(W, H, seedVal) {
     if (waterAt(e.x, e.y)) sp *= 2;
     if (e.mode === FLEE || e.mode === CHASE) sp = Math.max(2, (sp * 0.7) | 0);
     if (e.burn > 0) sp = Math.max(2, (sp * 0.6) | 0);
+    if (e.hp < td.hp * 0.4) sp = Math.ceil(sp * 1.45); // ranjenec šepa
     if (++e.mv < sp) return;
     e.mv = 0;
     switch (e.mode) {
@@ -1103,14 +1125,24 @@ function createSim(W, H, seedVal) {
     if ((e.t === SHEEP || e.t === WOLF) && (e.age + e.id) % (e.t === SHEEP ? 90 : 55) === 0) {
       e.energy -= 1; if (e.energy <= 0) hurt(e, 2, 'hunger');
     }
+    var ph = (e.age + e.id) | 0;
+    if (e.hp < td.hp) { // okrevanje: počitek celi rane, troll se regenerira hitro
+      if (td.regen ? (ph % 40) === 0 : (e.mode !== CHASE && !td.mon && (ph % 180) === 0)) e.hp = Math.min(td.hp, e.hp + 1);
+      if (!td.mon && e.t !== FISH && e.hp < td.hp * 0.35 && (ph % 50) === 0) { var by0 = e.y - rint(td.h), bx0 = e.x; if (by0 >= 0 && g[by0 * W + bx0] === 0) putMk(by0 * W + bx0, BLOOD); }
+    }
+    if (e.infected && (ph % 45) === 0) { hurt(e, 1, 'infection'); if (e.dead) return; }
+    if (e.t === ZOMBIE && (ph % 64) === 0) { hurt(e, 0.5, 'rot'); if (e.dead) return; }
+    if (e.t === DEMON && rnd() < 0.003) { var fi2 = e.y * W + e.x; if (g[fi2] === 0) { g[fi2] = FIRE; lf[fi2] = 10 + rint(10); ax[fi2] = 0; mk[fi2] = tag; } }
     if (--e.tmr <= 0) think(e, td);
     act(e, td);
   }
   function stepEnts() {
     var L = S.ents;
+    var w = S.win;
     for (var k = L.length - 1; k >= 0; k--) {
       var e = L[k];
       if (e.dead) { L.splice(k, 1); continue; }
+      if (w && ((k + frame) & 3) !== 0 && S.far(e)) continue;
       stepEnt(e);
     }
   }
@@ -1268,6 +1300,25 @@ function createSim(W, H, seedVal) {
   }
 
   // ------------------------------------------------------------------ korak
+  // aktivno okno: znotraj teče simulacija v celoti, zunaj le vsak 4. okvir (po trakovih)
+  var STRIP = 32, rngIn = [], rngOut = [];
+  S.win = null;
+  S.setWindow = function (x0, y0, x1, y1) { S.win = { x0: x0, y0: y0, x1: x1, y1: y1 }; };
+  function buildRanges() {
+    rngIn.length = 0; rngOut.length = 0;
+    var w = S.win;
+    if (!w) { rngIn.push(0, W); return; }
+    var ns = Math.ceil(W / STRIP), s, a = -1, b = -1;
+    for (s = 0; s < ns; s++) {
+      var sx0 = s * STRIP, sx1 = Math.min(W, sx0 + STRIP), rot = ((s + frame) & 3) === 0;
+      var actIn = rot || (sx1 > w.x0 && sx0 < w.x1);
+      if (actIn) { if (a < 0) a = sx0; } else if (a >= 0) { rngIn.push(a, sx0); a = -1; }
+      if (rot) { if (b < 0) b = sx0; } else if (b >= 0) { rngOut.push(b, sx0); b = -1; }
+    }
+    if (a >= 0) rngIn.push(a, W);
+    if (b >= 0) rngOut.push(b, W);
+  }
+  S.far = function (e) { var w = S.win; return !!w && (e.x < w.x0 - 12 || e.x >= w.x1 + 12 || e.y < w.y0 - 12 || e.y >= w.y1 + 12); };
   S.step = function () {
     frame++;
     tag = (tag % 255) + 1;
@@ -1277,11 +1328,14 @@ function createSim(W, H, seedVal) {
     updatePlumes();
     updateCollapse();
     updateDisasters();
-    var odd = (frame & 1) === 1, x, row;
+    var odd = (frame & 1) === 1, x, row, r, rg, wy0 = 0, wy1 = H, w = S.win;
+    if (w) { wy0 = w.y0; wy1 = w.y1; }
+    buildRanges();
     for (var y = H - 1; y >= 0; y--) {
       row = y * W;
-      if (odd) { for (x = 0; x < W; x++) { if (g[row + x]) cell(row + x, x, y); } }
-      else { for (x = W - 1; x >= 0; x--) { if (g[row + x]) cell(row + x, x, y); } }
+      rg = (y >= wy0 && y < wy1) ? rngIn : rngOut;
+      if (odd) { for (r = 0; r < rg.length; r += 2) { var xe = rg[r + 1]; for (x = rg[r]; x < xe; x++) { if (g[row + x]) cell(row + x, x, y); } } }
+      else { for (r = rg.length - 2; r >= 0; r -= 2) { var xs = rg[r]; for (x = rg[r + 1] - 1; x >= xs; x--) { if (g[row + x]) cell(row + x, x, y); } } }
     }
     stepEnts();
     if ((frame % 60) === 0) recount();
@@ -1618,7 +1672,9 @@ function createSim(W, H, seedVal) {
       if (y < H && g[y * W + x] === WATER && addEnt(FISH, x, y)) k++;
     }
     S.recount();
-    for (var s = 0; s < 40; s++) S.step();
+    var preN = Math.max(6, Math.min(40, Math.round(40 * 160000 / (W * H)))), keepWin = S.win; S.win = null;
+    for (var s = 0; s < preN; s++) S.step();
+    S.win = keepWin;
     for (var q = 0; q < S.ents.length; q++) { S.ents[q].age = 2000; }
   };
 

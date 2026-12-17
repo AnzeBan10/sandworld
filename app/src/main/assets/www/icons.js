@@ -200,7 +200,10 @@ var PAL = {
   D: { c: '#9a9aa6', s: '#e8ac84', e: '#222', r: '#d86a20', b: '#c85a14', t: '#8a5a30', k: '#555568', y: '#e8c050' },
   S: { w: '#f8f8f8', x: '#d4d8e4', d: '#4a4448', e: '#111' },
   W: { g: '#8a909c', d: '#5a606c', l: '#b8bec8', e: '#ffd020', n: '#2a2a30', t: '#6a707c' },
-  F: { y: '#ecf478', o: '#aac446', d: '#7a9430', e: '#222', w: '#fff' }
+  F: { y: '#ecf478', o: '#aac446', d: '#7a9430', e: '#222', w: '#fff' },
+  Z: { g: '#78a860', d: '#4c7a40', e: '#e03030', m: '#2a1a1a', c: '#6a6a58', t: '#4a4a3c', p: '#3a3a55', b: '#8a2020' },
+  T: { t: '#7e8a64', d: '#566244', e: '#ffd020', w: '#f4f4e8', b: '#8a6a40', k: '#5a4228', c: '#9a7a50', f: '#3e4630' },
+  M: { r: '#d02828', d: '#7a1018', h: '#2a1a1e', e: '#ffe040', m: '#2a0a0a', w: '#5a1030', k: '#331a20', f: '#ff9a20' }
 };
 var BM = {
   H: ['....hhhh....', '...hhhhhh...', '...ssssss...', '...sesses...', '...ssssss...', '....ssss....', '..bbbbbbbb..', '.sbbbbbbbbs.', '.sbbbbbbbbs.', '..bbbbbbbb..', '..pp....pp..', '..kk....kk..'],
@@ -209,10 +212,13 @@ var BM = {
   D: ['............', '...cccccc...', '..cccccccc..', '..cssssssc..', '..sseessss..', '..srrrrrrs..', '..rrrrrrrr..', '..rrbbbbrr..', '..tttyytttt.', '.sttttttttts', '..tt....tt..', '..kk....kk..'],
   S: ['............', '....wwww....', '..wwwwwwww..', '.wwxwwwwxww.', '.wwwwwwwwww.', '.wwxwwwwwwwdd', '.wwwwwwwwwdeed', '..wwwwwwwwdd', '...dd..dd...', '...dd..dd...', '............', '............'],
   W: ['..n.......n.', '.ggn.....ngg.', '.glgggggggl.t', '.gggggggggggt', 'ggeggggggggg.', 'nggggggggggg.', '.nn.ggggggl..', '....gdgddgg..', '....dd..dd...', '....dd..dd...', '............', '............'],
-  F: ['............', '............', '.....yyyy...', '...yyyyyyy.o', '.yyyyywyyyoo', 'yyyyeywyyyoo', '.yyyyyyyyyoo', '..dyyyyyyo.o', '....ddddd...', '............', '............', '............']
+  F: ['............', '............', '.....yyyy...', '...yyyyyyy.o', '.yyyyywyyyoo', 'yyyyeywyyyoo', '.yyyyyyyyyoo', '..dyyyyyyo.o', '....ddddd...', '............', '............', '............'],
+  Z: ['....dddd....', '...gggggg...', '..ggeggeg...', '..gggmmggg..', '...gggggg...', '.gg.cccc.gg.', '.g.bcccccc.g', '.g.cctcccc.g', '...cccbcc...', '...cc..cc...', '...pp..pp...', '...tt..tt...'],
+  T: ['...fttttf...', '..tttttttt..', '..teettett..', '..twttttwt..', '...tttttt...', 'tcccccccccct', 'ttcccddccctt', 'tt.cccccc.tt', 'tt.cccccc.bk', '...dd..dd.bk', '..ttt..ttt..', '..fff..fff..'],
+  M: ['.h........h.', '.hh.rrrr.hh.', '..hrrrrrrh..', '..rreerree..', '...rrrrrr...', 'w..rrmmrr..w', 'ww.rrrrrr.ww', 'www.rrrr.www', '.ww.rrrr.ww.', '....rddr....', '....rr.rr...', '....kk.kk...']
 };
 function entIcon(type) {
-  var ctx = newCtx(), key = 'HEODSWF'[type];
+  var ctx = newCtx(), key = 'HEODSWFZTM'[type];
   bitmap(ctx, BM[key], PAL[key], 2, 2);
   return done(ctx);
 }

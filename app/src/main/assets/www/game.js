@@ -7,7 +7,7 @@ var stage = $('stage'), cv = $('cv'), ctx = cv.getContext('2d');
 var DPR = Math.min(window.devicePixelRatio || 1, 4);
 
 // ------------------------------------------------------------ nastavitve
-var cfg = { view: 'side', quality: 'auto', qEff: 0, mapSide: 'islands', mapTop: 'archipelago', size: 2 };
+var cfg = { view: 'side', quality: 'auto', qEff: 0, mapSide: 'islands', mapTop: 'archipelago', size: 2, zoom: 2 };
 try { var cs0 = JSON.parse(localStorage.getItem('sandworld_cfg') || 'null'); if (cs0) for (var kk in cs0) cfg[kk] = cs0[kk]; } catch (e) { }
 function saveCfg() { try { localStorage.setItem('sandworld_cfg', JSON.stringify(cfg)); } catch (e) { } }
 var QCELL = { low: 10, mid: 8, high: 6 }; // naprave: slikovnih pik na celico
@@ -34,7 +34,7 @@ for (var f0 = 0; f0 < 32; f0++) {
   var u = f0 / 31;
   firePal[f0] = pk(255, cl(235 - u * 150), cl(110 - u * 100));
   fuelPal[f0] = pk(cl(255 - u * 70), cl(120 - u * 90), cl(20 + u * 10));
-  CAVE[f0] = pk(24 + (f0 & 3), 20 + (f0 & 3), 32 + ((f0 >> 2) & 3));
+  CAVE[f0] = pk(36 + (f0 & 3), 31 + (f0 & 3), 48 + ((f0 >> 2) & 3));
   BARE[f0] = pk(76 + (f0 & 7), 58 + (f0 & 5), 46 + (f0 & 3));
 }
 var ANIM = new Uint8Array(N_EL);
@@ -55,13 +55,31 @@ function blendc(c, d, a) { // a: 0..256
   return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
 }
 var C_WHITE = pk(255, 255, 255), C_GRAY = pk(96, 96, 104), C_STEAM = pk(236, 242, 255), C_GAS = pk(190, 140, 230);
+// prioriteta pri oddaljenem pogledu (kateri element zmaga, ko se več celic strne v eno točko)
+var PRI = new Uint8Array(N_EL + 1);
+(function () {
+  var e;
+  for (e = 1; e < N_EL; e++) PRI[e] = 3;
+  [EL.WATER, EL.SWATER].forEach(function (x) { PRI[x] = 5; });
+  [EL.ACID, EL.NITRO, EL.OIL, EL.BLOOD].forEach(function (x) { PRI[x] = 6; });
+  [EL.GRASS, EL.LEAF, EL.WOOD, EL.PLANK, EL.PLANT].forEach(function (x) { PRI[x] = 4; });
+  [EL.STEAM, EL.SMOKE, EL.GAS].forEach(function (x) { PRI[x] = 1; });
+  PRI[EL.LAVA] = 8; PRI[EL.FIRE] = 9;
+})();
+// globinsko temnenje trdnih snovi v stranskem pogledu (8 stopenj)
+var DPAL = new Uint32Array(N_EL * 256);
+for (var de = 0; de < N_EL; de++) for (var dl = 0; dl < 8; dl++) for (var dv = 0; dv < 32; dv++) DPAL[(de << 8) | (dl << 5) | dv] = mulc(pal[(de << 5) | dv], 64 - dl * 3);
 
 // ------------------------------------------------------------ svet
-// W,H = velikost sveta v celicah; VW,VH = kar je vidno na zaslonu (kamera camX,camY)
-var S = null, W = 0, H = 0, VW = 0, VH = 0, camX = 0, camY = 0, buf = null, img = null, hv = null, sky = null, cover = null, view = cfg.view, curMap = '';
+// W,H = velikost sveta v celicah; BW,BH = slikovne točke na zaslonu (medpomnilnik);
+// VW,VH = koliko celic je vidnih (odvisno od zooma Z); kamera camX,camY (v celicah)
+var S = null, W = 0, H = 0, BW = 0, BH = 0, VW = 0, VH = 0, camX = 0, camY = 0, buf = null, img = null, hv = null, sky = null, cover = null, view = cfg.view, curMap = '';
 var CELL = 8, panMode = false;
-var SIZE_F = { side: [1, 2, 3, 4], top: [1, 1.41, 1.73, 2] }; // stran: večkratnik širine; ptič: večkratnik stranice (ploščina 1/2/3/4×)
-var MAXCELLS = { low: 36000, mid: 72000, high: 130000 };
+var VOIDC = 0xff0e0a07, BEDC = 0xff2a2430, ZL = [1 / 3, 1 / 2, 1, 2, 3], zi = 2, Z = 1, KL = 1, ZI = 1; // Z: povečava; KL: celic na točko (oddaljeno); ZI: točk na celico (približano)
+// velikosti sveta: [širina, višina] kot večkratnik zaslona
+var SIZE_DEF = { side: [[1, 1], [3, 1.5], [6, 1.5], [10, 2]], top: [[1, 1], [2, 2], [3, 3], [4.5, 4.5]] };
+var MAXCELLS = { low: 220000, mid: 450000, high: 900000 }; // celic v celotnem svetu
+var ACTMAX = { low: 45000, mid: 80000, high: 120000 };    // celic, ki se simulirajo s polno hitrostjo
 
 function computeGrid(q) {
   var cs = QCELL[q] || 8;
@@ -71,38 +89,63 @@ function computeGrid(q) {
   return { W: w, H: h, cs: cs };
 }
 function worldDims(v, gr, q, sizeIdx) {
-  var f = SIZE_F[v][Math.max(0, Math.min(3, sizeIdx))], mc = MAXCELLS[q] || 64000, w, h;
-  if (v === 'top') {
-    w = Math.round(gr.W * f); h = Math.round(gr.H * f);
-    if (w * h > mc) { var k = Math.sqrt(mc / (w * h)); w = Math.round(w * k); h = Math.round(h * k); }
-    w = Math.max(gr.W, w); h = Math.max(gr.H, h);
-  } else {
-    h = gr.H; w = Math.round(gr.W * f);
-    if (w * h > mc) w = Math.floor(mc / h);
-    w = Math.max(gr.W, w);
-  }
-  return { W: w, H: h };
+  var f = SIZE_DEF[v][Math.max(0, Math.min(3, sizeIdx))], mc = MAXCELLS[q] || 450000;
+  var w = Math.round(gr.W * f[0]), h = Math.round(gr.H * f[1]);
+  if (w * h > mc) { var k = Math.sqrt(mc / (w * h)); w = Math.round(w * k); h = Math.round(h * k); }
+  return { W: Math.max(gr.W, w), H: Math.max(gr.H, h) };
 }
 function effQuality() { return cfg.quality === 'auto' ? (['low', 'mid', 'high'][cfg.qEff || 1]) : cfg.quality; }
 function layout(cs) {
-  var cssW = VW * cs / DPR, cssH = VH * cs / DPR;
-  cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
+  cv.style.width = (BW * cs / DPR) + 'px'; cv.style.height = (BH * cs / DPR) + 'px';
 }
 function setupBuffers() {
-  cv.width = VW; cv.height = VH;
-  img = ctx.createImageData(VW, VH); buf = new Uint32Array(img.data.buffer);
+  cv.width = BW; cv.height = BH;
+  img = ctx.createImageData(BW, BH); buf = new Uint32Array(img.data.buffer);
   hv = new Uint8Array(W * H);
   for (var i = 0; i < hv.length; i++) hv[i] = (Math.random() * 32) | 0;
   sky = new Uint32Array(H);
   for (var y = 0; y < H; y++) { var s = y / (H - 1); sky[y] = pk(cl(22 + s * 70), cl(40 + s * 110), cl(88 + s * 118)); }
-  cover = new Int16Array(VW);
+  cover = new Int16Array(BW + 2);
+}
+function zoomOk(i) { var z = ZL[i]; return Math.ceil(BW / z) <= W * 2.1 && Math.ceil(BH / z) <= H * 2.1; }
+function applyZoom() {
+  while (zi < ZL.length - 1 && !zoomOk(zi)) zi++;
+  Z = ZL[zi]; KL = Z < 1 ? Math.round(1 / Z) : 1; ZI = Z >= 1 ? Z : 1;
+  VW = Z < 1 ? BW * KL : Math.ceil(BW / Z); VH = Z < 1 ? BH * KL : Math.ceil(BH / Z);
+  cfg.zoom = zi;
+  var zl = $('zlab'); if (zl) zl.textContent = (Z < 1 ? '1:' + KL : '×' + Z);
+  var zo = $('zout'), zn = $('zin'); if (zo) zo.disabled = !(zi > 0 && zoomOk(zi - 1)); if (zn) zn.disabled = zi >= ZL.length - 1;
+  renderSide.cov = 0;
 }
 var camFX = 0, camFY = 0;
 function setCam(x, y) {
-  camFX = Math.max(0, Math.min(W - VW, x)); camFY = Math.max(0, Math.min(H - VH, y));
+  camFX = Math.max(Math.min(0, W - VW), Math.min(Math.max(0, W - VW), x)); camFY = Math.max(Math.min(0, H - VH), Math.min(Math.max(0, H - VH), y));
   camX = Math.round(camFX); camY = Math.round(camFY);
 }
 function centerCam() { setCam((W - VW) / 2, (H - VH) / 2); }
+function focusCam() { // stranski pogled: tla naj bodo v spodnji polovici zaslona
+  centerCam();
+  if (view !== 'side' || !S) return;
+  var xc = Math.round(camFX + VW / 2), y = 0, g = S.g;
+  while (y < H - 1 && !g[y * W + xc]) y++;
+  setCam(camFX, y - VH * 0.55);
+}
+// zoom s sidrom (bx,by v slikovnih točkah)
+function setZoom(ni, bx, by) {
+  ni = Math.max(0, Math.min(ZL.length - 1, ni));
+  if (ni === zi) return;
+  if (ni < zi && !zoomOk(ni)) { toast('Svet je premajhen za še večji razgled', 1400); return; }
+  if (bx === undefined) { bx = BW / 2; by = BH / 2; }
+  var wx = camFX + bx / Z, wy = camFY + by / Z;
+  zi = ni; applyZoom();
+  setCam(wx - bx / Z, wy - by / Z);
+  miniCam = '';
+}
+function zoomBy(d, cx, cy) {
+  var r = cv.getBoundingClientRect(), bx, by;
+  if (cx === undefined) { bx = BW / 2; by = BH / 2; } else { bx = (cx - r.left) / r.width * BW; by = (cy - r.top) / r.height * BH; }
+  setZoom(zi + d, bx, by);
+}
 function newSim(v, w, h) {
   var seed = (Date.now() & 0x7fffffff) | 1;
   return v === 'top' ? TOPAPI.createTopSim(w, h, seed) : SW.createSim(w, h, seed);
@@ -113,9 +156,20 @@ function SW_MAPS() { if (!SIDE_MAPS) SIDE_MAPS = newSim('side', 100, 100).MAPS; 
 function curMapId() { return view === 'top' ? cfg.mapTop : cfg.mapSide; }
 
 // ------------------------------------------------------------ bitja (skice)
-function plot(x, y, c) { x -= camX; y -= camY; if (x >= 0 && x < VW && y >= 0 && y < VH) buf[y * VW + x] = c; }
-function shadeAt(x, y, k) { x -= camX; y -= camY; if (x >= 0 && x < VW && y >= 0 && y < VH) buf[y * VW + x] = mulc(buf[y * VW + x], k); }
-function lightAt(x, y) { x -= camX; y -= camY; if (x >= 0 && x < VW && y >= 0 && y < VH) { var o = buf[y * VW + x]; buf[y * VW + x] = pk(((o & 255) + 255) >> 1, (((o >> 8) & 255) + 255) >> 1, (((o >> 16) & 255) + 255) >> 1); } }
+function plot(x, y, c) {
+  x = Math.floor((x - camX) * Z); y = Math.floor((y - camY) * Z);
+  if (ZI === 1) { if (x >= 0 && x < BW && y >= 0 && y < BH) buf[y * BW + x] = c; return; }
+  for (var dy = 0; dy < ZI; dy++) { var yy = y + dy; if (yy < 0 || yy >= BH) continue; for (var dx = 0; dx < ZI; dx++) { var xx = x + dx; if (xx >= 0 && xx < BW) buf[yy * BW + xx] = c; } }
+}
+function shadeAt(x, y, k) {
+  x = Math.floor((x - camX) * Z); y = Math.floor((y - camY) * Z);
+  for (var dy = 0; dy < ZI; dy++) { var yy = y + dy; if (yy < 0 || yy >= BH) continue; for (var dx = 0; dx < ZI; dx++) { var xx = x + dx; if (xx >= 0 && xx < BW) buf[yy * BW + xx] = mulc(buf[yy * BW + xx], k); } }
+}
+function lightAt(x, y) {
+  x = Math.floor((x - camX) * Z); y = Math.floor((y - camY) * Z);
+  for (var dy = 0; dy < ZI; dy++) { var yy = y + dy; if (yy < 0 || yy >= BH) continue; for (var dx = 0; dx < ZI; dx++) { var xx = x + dx; if (xx >= 0 && xx < BW) { var o = buf[yy * BW + xx]; buf[yy * BW + xx] = pk(((o & 255) + 255) >> 1, (((o >> 8) & 255) + 255) >> 1, (((o >> 16) & 255) + 255) >> 1); } } }
+}
+function rawPx(bx, by, c) { if (bx >= 0 && bx < BW && by >= 0 && by < BH) buf[by * BW + bx] = c; }
 function mix(c, k) { var r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255; return pk(cl(r * k), cl(g * k), cl(b * k)); }
 var SKIN = [pk(240, 200, 160), pk(214, 240, 206), pk(96, 170, 70), pk(232, 172, 132)];
 var tribeCache = {};
@@ -128,7 +182,7 @@ function drawEnt(e) {
   var x = e.x, y = e.y, d = e.dir, f = S.frame;
   var moving = e.mode === 1 || e.mode === 2 || e.mode === 3 || e.mode === 4;
   var step = moving && ((f >> 3) & 1);
-  var h = TD[e.t].h, c;
+  var h = TD[e.t].h, c, foot0 = pk(70, 50, 40);
   switch (e.t) {
     case 0: case 1: case 2: case 3: {
       c = tcol(e.tribe);
@@ -167,7 +221,35 @@ function drawEnt(e) {
       break;
     }
     case 6: plot(x, y, pk(236, 244, 120)); plot(x - e.dx, y, pk(170, 196, 70)); break;
+    case 7: { // zombi
+      var zg = pk(120, 170, 96), zc = pk(92, 96, 80), zd = pk(70, 110, 60);
+      plot(x, y - 4, zd); plot(x, y - 3, zg); plot(x + d, y - 3, pk(220, 40, 40));
+      plot(x - 1, y - 2, zc); plot(x, y - 2, zc); plot(x + 1, y - 2, zc); plot(x, y - 1, zc);
+      plot(x + d * 2, y - 2, zg); plot(x + d * 3, y - 2, zg); plot(x - d, y - 1, zg);
+      if (step) { plot(x - 1, y, foot0); plot(x + 1, y, foot0); } else plot(x, y, foot0);
+      break;
+    }
+    case 8: { // troll
+      var tc = pk(126, 138, 100), tk = pk(86, 98, 68), cb = pk(120, 84, 48);
+      plot(x - 1, y - 5, tc); plot(x, y - 5, tc); plot(x + 1, y - 5, tc); plot(x + d, y - 5, pk(255, 210, 40));
+      plot(x - 1, y - 4, tk); plot(x, y - 4, tc); plot(x + 1, y - 4, tk);
+      plot(x - 2, y - 3, tc); plot(x - 1, y - 3, tk); plot(x, y - 3, tk); plot(x + 1, y - 3, tk); plot(x + 2, y - 3, tc);
+      plot(x - 1, y - 2, tk); plot(x, y - 2, tk); plot(x + 1, y - 2, tk);
+      plot(x + d * 3, y - 5, cb); plot(x + d * 3, y - 4, cb); plot(x + d * 3, y - 3, cb); plot(x + d * 2, y - 3, tc);
+      if (step) { plot(x - 1, y - 1, tk); plot(x - 1, y, foot0); plot(x + 1, y - 1, tk); } else { plot(x - 1, y - 1, tk); plot(x + 1, y - 1, tk); plot(x - 1, y, foot0); plot(x + 1, y, foot0); }
+      break;
+    }
+    case 9: { // demon
+      var rd = pk(206, 40, 40), rd2 = pk(128, 18, 34), hn = pk(40, 24, 28);
+      plot(x - 1, y - 4, hn); plot(x + 1, y - 4, hn); plot(x, y - 3, rd); plot(x + d, y - 3, pk(255, 230, 60));
+      plot(x - 1, y - 2, rd); plot(x, y - 2, rd2); plot(x + 1, y - 2, rd);
+      var wf = (f >> 3) & 1; plot(x - 2, y - 2 - wf, rd2); plot(x + 2, y - 2 - wf, rd2); plot(x - 3, y - 3 - wf, rd2); plot(x + 3, y - 3 - wf, rd2);
+      plot(x, y - 1, rd); plot(x - 1, y, hn); plot(x + 1, y, hn);
+      if ((f & 3) === 0) plot(x + ((Math.random() * 3) | 0) - 1, y - 5, firePal[(Math.random() * 10) | 0]);
+      break;
+    }
   }
+  if (e.infected && (f & 8)) plot(x, y - h - 1, pk(120, 230, 90));
   if (e.burn > 0) {
     plot(x + ((Math.random() * 3) | 0) - 1, y - h, firePal[(Math.random() * 12) | 0]);
     plot(x, y - h + 1, firePal[(Math.random() * 16) | 0]);
@@ -193,7 +275,11 @@ function drawEntTop(e) {
     case 4: { var wl = pk(248, 248, 248); plot(x, y, wl); plot(x + 1, y, wl); plot(x, y - 1, wl); plot(x + 1, y - 1, wl); plot(x + (d > 0 ? 2 : -1), y - 1, pk(60, 56, 56)); break; }
     case 5: { var gr = pk(122, 124, 134); plot(x - 1, y, gr); plot(x, y, gr); plot(x + 1, y, gr); plot(x, y - 1, pk(90, 92, 102)); plot(x + 2 * d, y, pk(160, 162, 170)); plot(x - 2 * d, y - 1, pk(80, 82, 92)); break; }
     case 6: plot(x, y, pk(236, 244, 120)); plot(x - e.dir, y, pk(170, 196, 70)); break;
+    case 7: { var zz = pk(120, 170, 96), zk = pk(92, 96, 80); plot(x - 1, y, zk); plot(x, y, zk); plot(x + 1, y, zk); plot(x, y - 1, zz); plot(x + d * 2, y, zz); plot(x, y + 1, st ? pk(60, 44, 36) : pk(80, 60, 50)); break; }
+    case 8: { var tt = pk(126, 138, 100), tk2 = pk(80, 92, 62); for (var qy = -1; qy <= 1; qy++) for (var qx = -1; qx <= 1; qx++) plot(x + qx, y + qy, (qx + qy) & 1 ? tk2 : tt); plot(x, y - 2, tt); plot(x + d, y - 1, pk(255, 210, 40)); plot(x + d * 2, y - 1, pk(120, 84, 48)); plot(x + d * 2, y, pk(120, 84, 48)); break; }
+    case 9: { var dr2 = pk(206, 40, 40), dd2 = pk(128, 18, 34); plot(x - 1, y, dr2); plot(x, y, dd2); plot(x + 1, y, dr2); plot(x, y - 1, dr2); plot(x - 1, y - 2, pk(40, 24, 28)); plot(x + 1, y - 2, pk(40, 24, 28)); var wg = (f >> 3) & 1; plot(x - 2, y - wg, dd2); plot(x + 2, y - wg, dd2); plot(x, y + 1, pk(60, 20, 20)); if ((f & 3) === 0) plot(x + ((Math.random() * 3) | 0) - 1, y - 3, firePal[(Math.random() * 10) | 0]); break; }
   }
+  if (e.infected && (f & 8)) plot(x, y - 2, pk(120, 230, 90));
   if (e.burn > 0) { plot(x + ((Math.random() * 3) | 0) - 1, y - 2, firePal[(Math.random() * 12) | 0]); }
 }
 
@@ -207,6 +293,7 @@ var CATS = [
   { id: 'solid', name: 'Trdno', items: ['STONE', 'WOOD', 'PLANK', 'LEAF', 'GRASS', 'PLANT', 'METAL', 'GLASS', 'ICE', 'WALL'].map(function (k) { return { t: 'el', id: EL[k] }; }) },
   { id: 'special', name: 'Posebno', items: ['TNT', 'FUSE', 'VOID', 'CLONE'].map(function (k) { return { t: 'el', id: EL[k] }; }) },
   { id: 'life', name: 'Bitja', items: [0, 1, 2, 3, 4, 5, 6].map(function (k) { return { t: 'ent', id: k }; }) },
+  { id: 'mon', name: 'Pošasti', items: [7, 8, 9].map(function (k) { return { t: 'ent', id: k }; }) },
   {
     id: 'power', name: 'Moči', items: [
       { t: 'w', id: 'rain', n: 'Dež' }, { t: 'w', id: 'acid', n: 'Kisli dež' }, { t: 'w', id: 'snow', n: 'Sneg' },
@@ -269,7 +356,8 @@ CATS.forEach(function (c, i) {
 
 function cellOf(ev) {
   var r = cv.getBoundingClientRect();
-  return { x: camX + Math.floor((ev.clientX - r.left) / r.width * VW), y: camY + Math.floor((ev.clientY - r.top) / r.height * VH) };
+  var bx = (ev.clientX - r.left) / r.width * BW, by = (ev.clientY - r.top) / r.height * BH;
+  return { x: Math.max(0, Math.min(W - 1, camX + Math.floor(Z < 1 ? bx * KL : bx / Z))), y: Math.max(0, Math.min(H - 1, camY + Math.floor(Z < 1 ? by * KL : by / Z))) };
 }
 function chargeR() {
   if (!charge) return 0;
@@ -316,7 +404,8 @@ function stroke(x0, y0, x1, y1, first) {
   for (var i = 0; i <= n; i += step) applyTool(Math.round(x0 + dx * i / n), Math.round(y0 + dy * i / n), first && i === 0);
   applyTool(x1, y1, false);
 }
-var pts = {}, npts = 0, pan = null;
+var pts = {}, npts = 0, pan = null, pinchD = 0, wheelT = 0;
+function pinchDist() { var ids = Object.keys(pts); if (ids.length < 2) return 0; var a = pts[ids[0]], b = pts[ids[1]]; return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); }
 function centroid() { var sx = 0, sy = 0, n = 0, id; for (id in pts) { sx += pts[id].x; sy += pts[id].y; n++; } return { x: sx / (n || 1), y: sy / (n || 1) }; }
 function beginPan() { var c = centroid(); pan = { x: c.x, y: c.y }; ptr.down = false; charge = null; cv.parentNode.classList.add('panning'); }
 function canPan() { return W > VW || H > VH; }
@@ -334,7 +423,13 @@ stage.addEventListener('pointerdown', function (ev) {
 stage.addEventListener('pointermove', function (ev) {
   if (pts[ev.pointerId]) { pts[ev.pointerId].x = ev.clientX; pts[ev.pointerId].y = ev.clientY; }
   if (pan) {
-    var c = centroid(), sc = cv.getBoundingClientRect().width / VW;
+    var c = centroid(), sc = cv.getBoundingClientRect().width * Z / BW;
+    if (npts >= 2) { // stisk prstov = zoom
+      var d = pinchDist();
+      if (!pinchD) pinchD = d;
+      else if (d > pinchD * 1.4) { zoomBy(1, c.x, c.y); pinchD = d; sc = cv.getBoundingClientRect().width * Z / BW; }
+      else if (d < pinchD * 0.7) { zoomBy(-1, c.x, c.y); pinchD = d; sc = cv.getBoundingClientRect().width * Z / BW; }
+    }
     if (sc > 0) setCam(camFX - (c.x - pan.x) / sc, camFY - (c.y - pan.y) / sc);
     pan.x = c.x; pan.y = c.y; ptr.has = false; return;
   }
@@ -349,6 +444,7 @@ function up() {
 }
 function endPtr(ev, cancel) {
   if (pts[ev.pointerId]) { delete pts[ev.pointerId]; npts = Math.max(0, npts - 1); }
+  if (npts < 2) pinchD = 0;
   if (pan) { if (npts === 0) { pan = null; cv.parentNode.classList.remove('panning'); } else { var c = centroid(); pan.x = c.x; pan.y = c.y; } return; }
   if (cancel) { ptr.down = false; charge = null; } else up();
 }
@@ -356,6 +452,12 @@ stage.addEventListener('pointerup', function (ev) { endPtr(ev, false); });
 stage.addEventListener('pointercancel', function (ev) { endPtr(ev, true); });
 stage.addEventListener('pointerleave', function (ev) { if (!ptr.down) ptr.has = false; });
 stage.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+stage.addEventListener('wheel', function (ev) {
+  ev.preventDefault(); var n = performance.now(); if (n - wheelT < 140) return; wheelT = n;
+  zoomBy(ev.deltaY < 0 ? 1 : -1, ev.clientX, ev.clientY);
+}, { passive: false });
+$('zin').addEventListener('click', function () { zoomBy(1); });
+$('zout').addEventListener('click', function () { zoomBy(-1); });
 
 $('brush').addEventListener('input', function (e) { brush = +e.target.value; });
 $('bPlay').addEventListener('click', function () { playing = !playing; this.textContent = playing ? '⏸' : '▶'; });
@@ -411,7 +513,7 @@ function save(key, quiet) {
   catch (e) { if (!quiet) toast('Shranjevanje ni uspelo'); return false; }
 }
 function resizeWorld(w, h) {
-  W = w; H = h; setupBuffers(); S = newSim(view, W, H); renderSide.cov = 0; centerCam(); setupMini();
+  W = w; H = h; setupBuffers(); applyZoom(); S = newSim(view, W, H); renderSide.cov = 0; centerCam(); setupMini();
 }
 function load(key, quiet) {
   try {
@@ -419,7 +521,7 @@ function load(key, quiet) {
     if (!s) { if (!quiet) toast('Ni shranjene igre'); return false; }
     var d = JSON.parse(s);
     if (d.view && d.view !== view) { if (!quiet) toast('Shranjeno je v drugem pogledu'); return false; }
-    if (d.W && d.H && (d.W !== W || d.H !== H) && d.W >= VW && d.H >= VH && d.W * d.H <= 160000) resizeWorld(d.W, d.H);
+    if (d.W && d.H && (d.W !== W || d.H !== H) && d.W >= BW && d.H >= BH && d.W * d.H <= 1200000) resizeWorld(d.W, d.H);
     decodeWorld(d); buildItems();
     if (!quiet) toast('Naloženo'); return true;
   } catch (e) { if (!quiet) toast('Nalaganje ni uspelo'); return false; }
@@ -427,7 +529,7 @@ function load(key, quiet) {
 function autosave() { if (S) save(keyAuto(view), true); }
 document.addEventListener('visibilitychange', function () { if (document.hidden) autosave(); });
 window.addEventListener('pagehide', autosave);
-setInterval(function () { if (playing && !ptr.down && !document.hidden) autosave(); }, 60000);
+setInterval(function () { if (playing && !ptr.down && !document.hidden && W * H < 300000) autosave(); }, 60000);
 
 // ------------------------------------------------------------ izris: stranski pogled
 var shakeEl = cv, flashEl = $('flash'), hudEl = $('hud'), lastFlash = -1, lastShake = false;
@@ -435,7 +537,9 @@ function drawRing(cx, cy, r, c1, c2, thick) {
   var steps = Math.max(16, Math.round(r * 8));
   for (var s = 0; s < steps; s++) {
     var a = s / steps * 6.2832, ca = Math.cos(a), sa = Math.sin(a);
-    plot(Math.round(cx + ca * r), Math.round(cy + sa * r), c1);
+    var rx = Math.round(cx + ca * r), ry = Math.round(cy + sa * r);
+    plot(rx, ry, c1);
+    if (Z < 1) { plot(rx + 1, ry, c1); plot(rx, ry + 1, c1); }
     if (thick) plot(Math.round(cx + ca * (r - 1)), Math.round(cy + sa * (r - 1)), c2);
   }
 }
@@ -499,7 +603,7 @@ function drawFx(f) {
   }
   // vreme (ptičji pogled: padavine kot črtice)
   if (view === 'top' && (S.weather.rain || S.weather.acid || S.weather.snow)) {
-    var n = (VW * VH / 60) | 0, wc = S.weather.snow ? pk(250, 252, 255) : (S.weather.acid ? pk(170, 255, 80) : pk(150, 190, 255));
+    var n = (BW * BH / 60) | 0, wc = S.weather.snow ? pk(250, 252, 255) : (S.weather.acid ? pk(170, 255, 80) : pk(150, 190, 255));
     for (var rk = 0; rk < n; rk++) { var rx = camX + ((Math.random() * VW) | 0), ry = camY + ((Math.random() * VH) | 0); plot(rx, ry, wc); if (!S.weather.snow) plot(rx - 1, ry + 1, wc); }
   }
   // obroč čopiča in polnjenje
@@ -519,71 +623,126 @@ function drawFx(f) {
   }
 }
 function inView(e, m) { return e.x >= camX - m && e.x < camX + VW + m && e.y >= camY - m - 3 && e.y < camY + VH + m + 3; }
+// oddaljeni pogled: bitja kot jasno vidni markerji, tribe kot zastave
+var ENTC = [0, 0, 0, 0, pk(250, 250, 250), pk(150, 152, 175), pk(255, 240, 90), pk(120, 190, 90), pk(150, 160, 110), pk(235, 50, 40)], DARKC = pk(12, 14, 26);
+function drawEntLOD(e) {
+  var bx = Math.floor((e.x - camX) * Z), by = Math.floor((e.y - camY) * Z) - (view === 'side' ? 1 : 0), x, y;
+  var c = e.t < 4 ? tcol(e.tribe) : (ENTC[e.t] || pk(255, 90, 90));
+  if (e.t === 6) { rawPx(bx, by, c); rawPx(bx + 1, by, c); return; } // ribe: samo majhna črtica
+  for (y = -1; y <= 2; y++) for (x = -1; x <= 2; x++) rawPx(bx + x, by + y, DARKC);
+  rawPx(bx, by, c); rawPx(bx + 1, by, c); rawPx(bx, by + 1, c); rawPx(bx + 1, by + 1, c);
+}
+function drawFlagsLOD() {
+  for (var t = 0; t < S.tribes.length; t++) {
+    var tr = S.tribes[t], c = tcol(tr);
+    for (var h = 0; h < tr.houses.length; h++) {
+      var bx = Math.floor((tr.houses[h].x - camX) * Z), by = Math.floor((tr.houses[h].y - camY) * Z), x, y;
+      for (y = -1; y <= 3; y++) for (x = -1; x <= 4; x++) rawPx(bx + x, by + y, DARKC);
+      for (y = 0; y <= 2; y++) for (x = 0; x <= 3; x++) rawPx(bx + x, by + y, y === 0 ? C_WHITE : c);
+    }
+  }
+}
 function renderSide() {
-  var g = S.g, lf = S.lf, ax = S.ax, f = S.frame, x, y, e, vx, vy, bi = 0, gi;
+  var g = S.g, lf = S.lf, ax = S.ax, f = S.frame, x, y, e, r, c, gi, gi0, k = KL, zz = ZI, col, bo;
+  var nc = k > 1 ? BW : VW, nr = k > 1 ? BH : VH, cA = 0, cB = nc;
+  if (k > 1) { cA = camX < 0 ? Math.ceil(-camX / k) : 0; cB = Math.min(nc, Math.floor((W - k - camX) / k) + 1); if (cB < cA) cB = cA; }
   if ((f & 1) === 0 || renderSide.cx !== camX || !renderSide.cov) {
-    for (vx = 0; vx < VW; vx++) {
-      x = camX + vx; var cy = 0;
+    for (c = cA; c < cB; c++) {
+      x = camX + c * k; var cy = 0;
       while (cy < H && !COVER[g[cy * W + x]]) cy++;
-      cover[vx] = cy;
+      cover[c] = cy;
     }
     renderSide.cov = 1; renderSide.cx = camX;
   }
   var an = f >> 3, lavaE = EL.LAVA;
-  for (vy = 0; vy < VH; vy++) {
-    y = camY + vy; gi = y * W + camX;
+  for (r = 0; r < nr; r++) {
+    y = camY + r * k; bo = r * zz * BW;
+    if (k > 1 && (y < 0 || y > H - k)) { col = y < 0 ? sky[0] : BEDC; for (c = 0; c < nc; c++) buf[bo + c] = col; continue; }
     var sk = sky[y];
-    for (vx = 0; vx < VW; vx++, bi++, gi++) {
-      e = g[gi];
-      if (e === 0) { buf[bi] = (y > cover[vx] + 1) ? CAVE[hv[gi] & 31] : sk; }
+    gi0 = y * W + camX;
+    for (c = 0; c < cA; c++) buf[bo + c] = VOIDC;
+    for (c = cB; c < nc; c++) buf[bo + c] = VOIDC;
+    for (c = cA; c < cB; c++) {
+      gi = gi0 + c * k; e = g[gi];
+      if (k > 1) {
+        var g2 = gi + k - 1, g3 = gi + (k - 1) * W, g4 = g3 + k - 1, bp = PRI[e], e2 = g[g2], e3 = g[g3], e4 = g[g4];
+        if (PRI[e2] > bp) { e = e2; gi = g2; bp = PRI[e2]; }
+        if (PRI[e3] > bp) { e = e3; gi = g3; bp = PRI[e3]; }
+        if (PRI[e4] > bp) { e = e4; gi = g4; }
+      }
+      if (e === 0) col = (y > cover[c] + 1) ? CAVE[hv[gi] & 31] : sk;
       else {
         var a = ANIM[e];
-        if (a === 0) buf[bi] = pal[(e << 5) | hv[gi]];
-        else if (a === 2) buf[bi] = ax[gi] ? fuelPal[(hv[gi] + f * 2) & 31] : firePal[(hv[gi] * 3 + f * 5 + lf[gi]) & 31];
-        else buf[bi] = pal[(e << 5) | ((hv[gi] + an * (e === lavaE ? 3 : 1)) & 31)];
+        if (a === 0) { var dp = y - cover[c]; col = dp > 5 ? DPAL[(e << 8) | (Math.min(7, (dp - 3) >> 3) << 5) | hv[gi]] : pal[(e << 5) | hv[gi]]; }
+        else if (a === 2) col = ax[gi] ? fuelPal[(hv[gi] + f * 2) & 31] : firePal[(hv[gi] * 3 + f * 5 + lf[gi]) & 31];
+        else col = pal[(e << 5) | ((hv[gi] + an * (e === lavaE ? 3 : 1)) & 31)];
+      }
+      if (zz === 1) buf[bo + c] = col;
+      else {
+        var bx0 = c * zz, dy, dx, o;
+        for (dy = 0; dy < zz; dy++) { if (r * zz + dy >= BH) break; o = bo + dy * BW + bx0; for (dx = 0; dx < zz; dx++) { if (bx0 + dx >= BW) break; buf[o + dx] = col; } }
       }
     }
   }
-  var k;
-  for (k = 0; k < S.ents.length; k++) if (inView(S.ents[k], 4)) drawEnt(S.ents[k]);
+  var q;
+  if (k > 1) { drawFlagsLOD(); for (q = 0; q < S.ents.length; q++) if (inView(S.ents[q], 4)) drawEntLOD(S.ents[q]); }
+  else for (q = 0; q < S.ents.length; q++) if (inView(S.ents[q], 4)) drawEnt(S.ents[q]);
   drawFx(f);
 }
 // ------------------------------------------------------------ izris: ptičji pogled
+function topCol(i, x, y, st, f, an) {
+  var g = S.g, ov = S.ov, e = g[i], col, WE = EL.WATER, LV = EL.LAVA, sW = st * W;
+  if (e === 0) {
+    col = BARE[hv[i] & 31];
+    if (x >= st && y >= st && RAISED[g[i - sW - st]]) col = mulc(col, 52);
+  } else {
+    var a = ANIM[e];
+    if (WATERL[e]) {
+      col = pal[(e << 5) | ((hv[i] + an + ((x + y) >> 1)) & 31)];
+      if ((x >= st && !WATERL[g[i - st]]) || (x < W - st && !WATERL[g[i + st]]) || (y >= st && !WATERL[g[i - sW]]) || (y < H - st && !WATERL[g[i + sW]])) col = blendc(col, C_WHITE, 78);
+    } else if (a === 0 || a === 2) col = pal[(e << 5) | hv[i]];
+    else col = pal[(e << 5) | ((hv[i] + an * (e === LV ? 3 : 1)) & 31)];
+    if (RAISED[e]) {
+      if (y < H - st && !RAISED[g[i + sW]]) col = mulc(col, 46);
+      else if (y >= st && !RAISED[g[i - sW]]) col = mulc(col, 78);
+      else if (x < W - st && !RAISED[g[i + st]]) col = mulc(col, 56);
+    } else if (e !== WE && x >= st && y >= st && RAISED[g[i - sW - st]]) col = mulc(col, 52);
+  }
+  var o = ov[i];
+  if (o) {
+    if (o === 19) col = firePal[(hv[i] * 3 + f * 5 + i) & 31];
+    else if (o === 17) col = blendc(col, C_GRAY, 150);
+    else if (o === 16) col = blendc(col, C_STEAM, 120);
+    else col = blendc(col, C_GAS, 110);
+  }
+  return col;
+}
 function renderTop() {
-  var g = S.g, ov = S.ov, f = S.frame, i, bi = 0, x, y, e, col, an = f >> 3, WE = EL.WATER, LV = EL.LAVA, vx, vy;
-  for (vy = 0; vy < VH; vy++) {
-    y = camY + vy; i = y * W + camX;
-    for (vx = 0; vx < VW; vx++, i++, bi++) {
-      x = camX + vx; e = g[i];
-      if (e === 0) {
-        col = BARE[hv[i] & 31];
-        if (x > 0 && y > 0 && RAISED[g[i - W - 1]]) col = mulc(col, 52);
-      } else {
-        var a = ANIM[e];
-        if (WATERL[e]) {
-          col = pal[(e << 5) | ((hv[i] + an + ((x + y) >> 1)) & 31)];
-          if ((x > 0 && !WATERL[g[i - 1]]) || (x < W - 1 && !WATERL[g[i + 1]]) || (y > 0 && !WATERL[g[i - W]]) || (y < H - 1 && !WATERL[g[i + W]])) col = blendc(col, C_WHITE, 78);
-        } else if (a === 0) col = pal[(e << 5) | hv[i]];
-        else if (a === 2) col = pal[(e << 5) | hv[i]];
-        else col = pal[(e << 5) | ((hv[i] + an * (e === LV ? 3 : 1)) & 31)];
-        if (RAISED[e]) {
-          if (y < H - 1 && !RAISED[g[i + W]]) col = mulc(col, 46);
-          else if (y > 0 && !RAISED[g[i - W]]) col = mulc(col, 78);
-          else if (x < W - 1 && !RAISED[g[i + 1]]) col = mulc(col, 56);
-        } else if (e !== WE && x > 0 && y > 0 && RAISED[g[i - W - 1]]) col = mulc(col, 52);
+  var g = S.g, ov = S.ov, f = S.frame, i, x, y, r, c, an = f >> 3, k = KL, zz = ZI, col;
+  var nc = k > 1 ? BW : VW, nr = k > 1 ? BH : VH, cA = 0, cB = nc, bo;
+  if (k > 1) { cA = camX < 0 ? Math.ceil(-camX / k) : 0; cB = Math.min(nc, Math.floor((W - k - camX) / k) + 1); if (cB < cA) cB = cA; }
+  for (r = 0; r < nr; r++) {
+    y = camY + r * k; bo = r * zz * BW;
+    if (k > 1 && (y < 0 || y > H - k)) { for (c = 0; c < nc; c++) buf[bo + c] = VOIDC; continue; }
+    for (c = 0; c < cA; c++) buf[bo + c] = VOIDC;
+    for (c = cB; c < nc; c++) buf[bo + c] = VOIDC;
+    for (c = cA; c < cB; c++) {
+      x = camX + c * k; i = y * W + x;
+      if (k > 1) {
+        var i2 = i + k - 1, i3 = i + (k - 1) * W, i4 = i3 + k - 1, bp = PRI[g[i]] + (ov[i] === 19 ? 6 : 0), p2 = PRI[g[i2]], p3 = PRI[g[i3]], p4 = PRI[g[i4]];
+        if (p2 > bp) { i = i2; bp = p2; } if (p3 > bp) { i = i3; bp = p3; } if (p4 > bp) { i = i4; }
       }
-      var o = ov[i];
-      if (o) {
-        if (o === 19) col = firePal[(hv[i] * 3 + f * 5 + i) & 31];
-        else if (o === 17) col = blendc(col, C_GRAY, 150);
-        else if (o === 16) col = blendc(col, C_STEAM, 120);
-        else col = blendc(col, C_GAS, 110);
+      col = topCol(i, x, y, k, f, an);
+      if (zz === 1) buf[bo + c] = col;
+      else {
+        var bx0 = c * zz, dy, dx, o;
+        for (dy = 0; dy < zz; dy++) { if (r * zz + dy >= BH) break; o = bo + dy * BW + bx0; for (dx = 0; dx < zz; dx++) { if (bx0 + dx >= BW) break; buf[o + dx] = col; } }
       }
-      buf[bi] = col;
     }
   }
-  var k;
-  for (k = 0; k < S.ents.length; k++) if (inView(S.ents[k], 4)) drawEntTop(S.ents[k]);
+  var q;
+  if (k > 1) { drawFlagsLOD(); for (q = 0; q < S.ents.length; q++) if (inView(S.ents[q], 4)) drawEntLOD(S.ents[q]); }
+  else for (q = 0; q < S.ents.length; q++) if (inView(S.ents[q], 4)) drawEntTop(S.ents[q]);
   drawFx(f);
 }
 // ------------------------------------------------------------ mini zemljevid
@@ -618,6 +777,8 @@ function drawMini() {
   mctx.putImageData(mimg, 0, 0);
 }
 function updateMini() {
+  var big = W > VW || H > VH;
+  if (big !== (miniW.style.display !== 'none')) { miniW.style.display = big ? 'block' : 'none'; $('bPan').style.display = big ? '' : 'none'; if (big) { miniT = 0; miniCam = ''; } }
   if (miniW.style.display === 'none') return;
   var now = performance.now();
   if (now - miniT > 900) { miniT = now; drawMini(); }
@@ -650,10 +811,10 @@ function render() {
   var fo = S.flash > 0 ? Math.min(0.75, S.flash / 16) : 0;
   if (fo !== lastFlash) { flashEl.style.opacity = fo; lastFlash = fo; }
 }
-var ENT_ICON = ['🧑', '🧝', '👹', '⛏️', '🐑', '🐺', '🐟'];
+var ENT_ICON = ['🧑', '🧝', '👹', '⛏️', '🐑', '🐺', '🐟', '🧟', '👺', '😈'];
 function hud() {
   var c = S.count, parts = [];
-  for (var k = 0; k < 7; k++) if (c[k] > 0) parts.push(ENT_ICON[k] + c[k]);
+  for (var k = 0; k < ENT_ICON.length; k++) if (c[k] > 0) parts.push(ENT_ICON[k] + c[k]);
   var hs = 0; S.tribes.forEach(function (t) { hs += t.houses.length; });
   if (hs) parts.push('🏠' + hs);
   hudEl.textContent = parts.join(' ');
@@ -661,7 +822,15 @@ function hud() {
 
 // ------------------------------------------------------------ zanka z nadzorom zmogljivosti
 var last = performance.now(), acc = 0, STEP = 1000 / 60, hudT = 0, running = false, frameEma = 16;
+function updateWindow() {
+  var mx = Math.round(VW * 0.2) + 6, my = Math.round(VH * 0.2) + 6;
+  var x0 = camX - mx, x1 = camX + VW + mx, y0 = camY - my, y1 = camY + VH + my, cap = ACTMAX[effQuality()] || 80000;
+  var cells = (x1 - x0) * (y1 - y0);
+  if (cells > cap) { var k = Math.sqrt(cap / cells), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hw = (x1 - x0) / 2 * k, hh = (y1 - y0) / 2 * k; x0 = cx - hw; x1 = cx + hw; y0 = cy - hh; y1 = cy + hh; }
+  S.setWindow(Math.max(0, Math.floor(x0)), Math.max(0, Math.floor(y0)), Math.min(W, Math.ceil(x1)), Math.min(H, Math.ceil(y1)));
+}
 function stepOnce() {
+  updateWindow();
   if (ptr.down && ptr.has && !charge) { if (tool.t === 'el' || tool.t === 'erase' || tool.t === 'ent') applyTool(ptr.x, ptr.y, false); }
   if (ptr.spawnCd > 0) ptr.spawnCd--;
   S.step();
@@ -692,9 +861,9 @@ async function setupWorld(v, opts) {
   buildItems(); // spodnja vrstica mora imeti končno višino, preden izmerimo zaslon
   var q = effQuality(), gr = computeGrid(q), wd = worldDims(v, gr, q, cfg.size);
   view = v; cfg.view = v;
-  VW = gr.W; VH = gr.H; W = wd.W; H = wd.H; CELL = gr.cs;
+  BW = gr.W; BH = gr.H; W = wd.W; H = wd.H; CELL = gr.cs;
   panMode = false; $('bPan').classList.remove('on');
-  setupBuffers(); layout(gr.cs); centerCam(); setupMini();
+  setupBuffers(); layout(gr.cs); zi = Math.max(0, Math.min(ZL.length - 1, cfg.zoom === undefined ? 2 : cfg.zoom)); applyZoom(); centerCam(); setupMini();
   S = newSim(v, W, H);
   curMap = curMapId();
   renderSide.cov = 0;
@@ -706,6 +875,7 @@ async function setupWorld(v, opts) {
   if (!restored) { showLoading('Ustvarjam svet …', 55); await tick(40); S.generate((Math.random() * 1e9) | 0, curMap); }
   if (!S.ents.length && !restored) S.recount();
   $('bView').textContent = v === 'top' ? '🛰️' : '🏞️';
+  focusCam(); miniCam = '';
   buildItems();
   acc = 0; last = performance.now();
   running = true;
@@ -715,7 +885,7 @@ async function benchmark() {
   showLoading('Merim zmogljivost telefona …', 20); await tick(60);
   var best = 0, res = { low: 0, mid: 1, high: 2 };
   try {
-    var gr = computeGrid('high'), wd = worldDims('side', gr, 'high', cfg.size), s = SW.createSim(wd.W, wd.H, 7); s.generate(11, 'islands');
+    var gr = computeGrid('high'), bw = Math.max(gr.W, Math.round(ACTMAX.high / gr.H)), s = SW.createSim(bw, gr.H, 7); s.generate(11, 'islands');
     var tmp = document.createElement('canvas'); tmp.width = gr.W; tmp.height = gr.H;
     var tc = tmp.getContext('2d'), im = tc.createImageData(gr.W, gr.H), bb = new Uint32Array(im.data.buffer);
     var t0 = performance.now(), i, j;
@@ -748,11 +918,11 @@ function openMenu(scrollMaps) {
   h += '</div>';
   h += '<h3>Velikost sveta</h3><div class="seg">';
   var q0 = effQuality(), gr0 = computeGrid(q0);
-  ['Majhen', 'Velik', 'Večji', 'Ogromen'].forEach(function (nm, i) {
-    var wd0 = worldDims(view, gr0, q0, i), fx = wd0.W / gr0.W, fy = wd0.H / gr0.H, lab = (view === 'top') ? '×' + (fx * fy).toFixed(1).replace('.0', '') + ' ploščine' : '×' + fx.toFixed(1).replace('.0', '') + ' širine';
+  ['Majhen', 'Velik', 'Ogromen', 'Gigantski'].forEach(function (nm, i) {
+    var wd0 = worldDims(view, gr0, q0, i), lab = '×' + ((wd0.W * wd0.H) / (gr0.W * gr0.H)).toFixed(1).replace('.0', '') + ' zaslona';
     h += '<button data-size="' + i + '" class="' + (cfg.size === i ? 'sel' : '') + '">' + nm + '<small>' + lab + '</small></button>';
   });
-  h += '</div><div class="note">Večji svet = več prostora za premikanje (dva prsta ali ✋, mini zemljevid zgoraj desno). Sprememba ustvari nov svet.</div>';
+  h += '</div><div class="note">Premik: dva prsta ali ✋. Zoom: stisk dveh prstov ali gumba ＋/－. Mini zemljevid zgoraj desno. Daleč od kamere svet teče počasneje, da igra ne seka. Sprememba velikosti ustvari nov svet.</div>';
   h += '<h3>Kakovost / hitrost</h3><div class="seg">';
   [['auto', 'Samodejno'], ['low', 'Hitro'], ['mid', 'Srednje'], ['high', 'Lepo']].forEach(function (q) { h += '<button data-q="' + q[0] + '" class="' + (cfg.quality === q[0] ? 'sel' : '') + '">' + q[1] + '</button>'; });
   h += '</div><div class="note">Če se igra trza, izberi »Hitro«. Sprememba ustvari nov svet.' + (cfg.quality === 'auto' ? ' Samodejno zdaj: ' + ({ low: 'Hitro', mid: 'Srednje', high: 'Lepo' }[effQuality()]) + '.' : '') + '</div>';
@@ -786,7 +956,7 @@ async function newMap(id) {
   curMap = id; saveCfg();
   running = false; await tick(20);
   S.generate((Math.random() * 1e9) | 0, id);
-  S.weather.rain = S.weather.acid = S.weather.snow = 0;
+  S.weather.rain = S.weather.acid = S.weather.snow = 0; focusCam();
   buildItems(); acc = 0; last = performance.now(); running = true;
   hideLoading();
   var mm = mapsOf(view).filter(function (m) { return m.id === id; })[0];
@@ -796,7 +966,7 @@ async function setSize(i) {
   cfg.size = i; saveCfg();
   closeMenu(); showLoading('Ustvarjam večji svet …', 25); await tick(60);
   await setupWorld(view, { restore: false });
-  hideLoading(); toast('Velikost sveta: ' + ['majhen', 'velik', 'večji', 'ogromen'][i] + (canPan() ? ' · premik z dvema prstoma ali ✋' : ''), 2600);
+  hideLoading(); toast('Velikost sveta: ' + ['majhen', 'velik', 'ogromen', 'gigantski'][i] + (canPan() ? ' · premik z dvema prstoma, zoom s stiskom' : ''), 2800);
 }
 async function setQuality(q) {
   cfg.quality = q; saveCfg();
@@ -820,11 +990,11 @@ window.addEventListener('resize', function () { if (S && !running) return; });
   var restored = await setupWorld(cfg.view === 'top' ? 'top' : 'side', { restore: true });
   saveCfg();
   hideLoading();
-  toast(restored ? 'Nadaljuješ, kjer si ostal' : (canPan() ? 'Svet je večji od zaslona: premik z dvema prstoma ali ✋' : 'Izberi snov spodaj in riši s prstom'), 3600);
+  toast(restored ? 'Nadaljuješ, kjer si ostal' : (canPan() ? 'Velik svet: premik z dvema prstoma ali ✋, zoom s stiskom' : 'Izberi snov spodaj in riši s prstom'), 4000);
 })();
 window.__sw = {
   get S() { return S; }, pick: pick, CATS: CATS, setBrush: function (b) { brush = b; }, tool: function () { return tool; },
-  switchView: switchView, newMap: newMap, setQuality: setQuality, openMenu: openMenu, cfg: cfg, get view() { return view; }, get dims() { return { W: W, H: H, VW: VW, VH: VH, camX: camX, camY: camY, CELL: CELL }; }, setSize: setSize, setCam: setCam,
+  switchView: switchView, newMap: newMap, setQuality: setQuality, openMenu: openMenu, cfg: cfg, get view() { return view; }, get dims() { return { W: W, H: H, VW: VW, VH: VH, BW: BW, BH: BH, Z: Z, camX: camX, camY: camY, CELL: CELL }; }, setSize: setSize, setCam: setCam, zoomBy: zoomBy, setZoom: setZoom,
   ems: function () { return frameEma; }, renderOnce: render
 };
 })();

@@ -9,7 +9,7 @@ var EMPTY = EL.EMPTY, SAND = EL.SAND, DIRT = EL.DIRT, SALT = EL.SALT, SNOW = EL.
   STEAM = EL.STEAM, SMOKE = EL.SMOKE, GAS = EL.GAS, FIRE = EL.FIRE, STONE = EL.STONE, WOOD = EL.WOOD, PLANK = EL.PLANK, LEAF = EL.LEAF,
   GRASS = EL.GRASS, PLANT = EL.PLANT, METAL = EL.METAL, GLASS = EL.GLASS, ICE = EL.ICE, WALL = EL.WALL, TNT = EL.TNT, FUSE = EL.FUSE,
   VOID = EL.VOID, CLONE = EL.CLONE;
-var HUMAN = 0, ELF = 1, ORC = 2, DWARF = 3, SHEEP = 4, WOLF = 5, FISH = 6;
+var HUMAN = 0, ELF = 1, ORC = 2, DWARF = 3, SHEEP = 4, WOLF = 5, FISH = 6, ZOMBIE = 7, TROLL = 8, DEMON = 9;
 var IDLE = 0, WALK = 1, CHASE = 2, FLEE = 3, GOTO = 4;
 
 var OVL = new Uint8Array(N); OVL[FIRE] = 1; OVL[SMOKE] = 1; OVL[STEAM] = 1; OVL[GAS] = 1;
@@ -23,7 +23,7 @@ var SPREADL = new Uint8Array(N); // kamor se razlije lava
 [EMPTY, DIRT, SAND, SALT, ASH, GRASS, SEED, COAL, PLANT, BLOOD, SNOW].forEach(function (e) { SPREADL[e] = 1; });
 var UPD = new Uint8Array(N);
 [GRASS, DIRT, SEED, ASH, LAVA, ACID, CLONE, VOID, WATER, BLOOD, LEAF, PLANT, SNOW].forEach(function (e) { UPD[e] = 1; });
-var SPEED = [0.075, 0.07, 0.08, 0.1, 0.05, 0.1, 0.08];
+var SPEED = [0.075, 0.07, 0.08, 0.1, 0.05, 0.1, 0.08, 0.05, 0.06, 0.095];
 var D4X = [1, -1, 0, 0], D4Y = [0, 0, 1, -1];
 var D8X = [1, -1, 0, 0, 1, -1, 1, -1], D8Y = [0, 0, 1, -1, 1, 1, -1, -1];
 
@@ -43,7 +43,7 @@ function createTopSim(W, H, seedVal) {
   var S = {
     top: true, W: W, H: H, g: g, lf: lf, ax: ax, ov: ov, ol: ol, ents: [], tribes: [], parts: [], bolts: [], pend: [], blasts: [], plumes: [], drops: [],
     weather: { rain: 0, acid: 0, snow: 0 }, tornados: [], holes: [], quake: null,
-    flash: 0, shake: 0, maxEnts: Math.min(480, Math.round(240 * Math.max(1, (W * H) / (130 * 208)))), count: [0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
+    flash: 0, shake: 0, maxEnts: Math.min(900, Math.round(240 * Math.max(1, (W * H) / (130 * 208)))), count: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], nextTribe: 0, nextId: 1,
     cap: { sheep: Math.round(40 * Math.max(1, (W * H) / (130 * 208))), wolf: Math.round(8 * Math.max(1, (W * H) / (130 * 208))), fish: Math.round(30 * Math.max(1, (W * H) / (130 * 208))) }, rnd: rnd, stats: { born: 0, died: 0, houses: 0, causes: {} }
   };
   Object.defineProperty(S, 'frame', { get: function () { return frame; } });
@@ -90,9 +90,31 @@ function createTopSim(W, H, seedVal) {
     var nx = x + D8X[d], ny = y + D8Y[d];
     return (nx < 0 || nx >= W || ny < 0 || ny >= H) ? -1 : ny * W + nx;
   }
+  var STRIP = 32, rngIn = [], rngOut = [];
+  S.win = null;
+  S.setWindow = function (x0, y0, x1, y1) { S.win = { x0: x0, y0: y0, x1: x1, y1: y1 }; };
+  function buildRanges() {
+    rngIn.length = 0; rngOut.length = 0;
+    var w = S.win;
+    if (!w) { rngIn.push(0, W); return; }
+    var ns = Math.ceil(W / STRIP), s, a = -1, b = -1;
+    for (s = 0; s < ns; s++) {
+      var sx0 = s * STRIP, sx1 = Math.min(W, sx0 + STRIP), rot = ((s + frame) & 3) === 0, rotO = ((s + frame) & 7) === 0;
+      var actIn = rot || (sx1 > w.x0 && sx0 < w.x1);
+      if (actIn) { if (a < 0) a = sx0; } else if (a >= 0) { rngIn.push(a, sx0); a = -1; }
+      if (rotO) { if (b < 0) b = sx0; } else if (b >= 0) { rngOut.push(b, sx0); b = -1; }
+    }
+    if (a >= 0) rngIn.push(a, W);
+    if (b >= 0) rngOut.push(b, W);
+  }
+  S.far = function (e) { var w = S.win; return !!w && (e.x < w.x0 - 12 || e.x >= w.x1 + 12 || e.y < w.y0 - 12 || e.y >= w.y1 + 12); };
   function updateOverlay() {
-    var rain = S.weather.rain, i = 0, x, y, o, l, j, t, k;
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++, i++) {
+    var rain = S.weather.rain, i, x, y, o, l, j, t, k, r, rg, xe, w = S.win, wy0 = 0, wy1 = H;
+    if (w) { wy0 = w.y0; wy1 = w.y1; }
+    buildRanges();
+    for (y = 0; y < H; y++) {
+     rg = (y >= wy0 && y < wy1) ? rngIn : rngOut;
+     for (r = 0; r < rg.length; r += 2) { xe = rg[r + 1]; for (x = rg[r], i = y * W + x; x < xe; x++, i++) {
       o = ov[i]; if (!o) continue;
       l = ol[i];
       if (o === FIRE) {
@@ -127,6 +149,7 @@ function createTopSim(W, H, seedVal) {
           if (j >= 0 && !ov[j]) { ov[j] = GAS; ov[i] = 0; }
         }
       }
+     } }
     }
   }
 
@@ -148,10 +171,18 @@ function createTopSim(W, H, seedVal) {
   S.growTree = growTree;
   function cloneable(t) { return t === EMPTY || KIND[t] === K_POW || t === GRASS || KIND[t] === K_LIQ; }
   function sample() {
-    var n = (NC * 0.2) | 0, rain = S.weather.rain;
-    for (var k = 0; k < n; k++) {
-      var i = (rnd() * NC) | 0, t = g[i];
-      if (!UPD[t]) continue;
+    var w = S.win, n, k;
+    if (!w) { n = (NC * 0.2) | 0; for (k = 0; k < n; k++) sampleCell((rnd() * NC) | 0); return; }
+    var ww = Math.max(1, w.x1 - w.x0), wh = Math.max(1, w.y1 - w.y0);
+    n = (ww * wh * 0.2) | 0;
+    for (k = 0; k < n; k++) sampleCell((w.y0 + ((rnd() * wh) | 0)) * W + w.x0 + ((rnd() * ww) | 0));
+    n = ((NC - ww * wh) * 0.012) | 0; // daleč: počasneje
+    for (k = 0; k < n; k++) sampleCell((rnd() * NC) | 0);
+  }
+  function sampleCell(i) {
+    var rain = S.weather.rain, t = g[i];
+    {
+      if (!UPD[t]) return;
       var x = i % W, y = (i / W) | 0, j, d, tj;
       switch (t) {
         case GRASS:
@@ -378,7 +409,10 @@ function createTopSim(W, H, seedVal) {
     if (e.dead) return;
     e.dead = 1; S.stats.died++;
     why = why || 'other'; S.stats.causes[why] = (S.stats.causes[why] || 0) + 1;
-    if (!silent && e.t !== FISH) {
+    if (e.infected && !silent && !TD[e.t].mon && e.t !== FISH && rnd() < 0.75) { // okuženi vstanejo kot zombiji
+      var z = addEnt(ZOMBIE, e.x, e.y, false); if (z) { z.hp = TD[ZOMBIE].hp * 0.6; S.stats.born--; }
+    }
+    if (!silent && e.t !== FISH && !TD[e.t].mon) {
       for (var k = 0; k < 3; k++) {
         var bx = e.x + rint(3) - 1, by = e.y + rint(3) - 1;
         if (inb(bx, by)) { var i = by * W + bx, t = g[i]; if (t === EMPTY || t === DIRT || t === SAND || t === GRASS || t === SNOW || t === ASH) { g[i] = BLOOD; lf[i] = 0; ax[i] = 0; } }
@@ -393,6 +427,8 @@ function createTopSim(W, H, seedVal) {
   };
   function hostile(a, b) {
     if (a.t === b.t) return false;
+    if (TD[a.t].mon) return b.t !== FISH;
+    if (TD[a.t].civ && TD[b.t].mon) return true;
     var ca = TD[a.t].civ, cb = TD[b.t].civ;
     if (ca && cb) return a.t === ORC || b.t === ORC;
     return false;
@@ -533,9 +569,14 @@ function createTopSim(W, H, seedVal) {
   function attack(e, v) {
     var td = TD[e.t];
     if (e.cd > 0) return;
-    e.cd = 28; hurt(v, td.dmg * (0.8 + rnd() * 0.5), e.t === WOLF ? 'wolf' : 'fight', e);
-    v.fx = (v.x - e.x) * 0.8; v.fy = (v.y - e.y) * 0.8;
-    if (!v.dead && TD[v.t].civ && v.mode !== CHASE && v.mode !== FLEE) { v.mode = CHASE; v.target = e; v.gt2 = 120; }
+    var dmg = td.dmg * (0.8 + rnd() * 0.5);
+    if (rnd() < 0.1) dmg *= 1.8; // kritični zadetek
+    if (e.t === ZOMBIE && !TD[v.t].mon && v.t !== FISH) v.infected = 1;
+    e.cd = e.t === TROLL ? 42 : 28; hurt(v, dmg, e.t === WOLF ? 'wolf' : 'fight', e);
+    var kb = e.t === TROLL ? 2.6 : 0.8;
+    v.fx = (v.x - e.x) * kb; v.fy = (v.y - e.y) * kb;
+    if (!v.dead && e.t === DEMON) v.burn = Math.max(v.burn || 0, 60);
+    if (!v.dead && (TD[v.t].civ || TD[v.t].mon || v.t === WOLF) && v.mode !== CHASE && v.mode !== FLEE) { v.mode = CHASE; v.target = e; v.gt2 = 120; }
     if (!v.dead && v.t === SHEEP) { v.mode = FLEE; v.target = e; v.gt2 = 100; }
   }
   function actGoal(e) {
@@ -597,8 +638,13 @@ function createTopSim(W, H, seedVal) {
   function thinkAnimal(e) {
     var td = TD[e.t];
     e.tmr = 12 + rint(14);
+    if (td.mon) {
+      var mf = nearestEnt(e, function (o) { return hostile(e, o); }, td.sight);
+      if (mf) { e.mode = CHASE; e.target = mf; e.gt2 = 200; return; }
+      e.mode = WALK; return;
+    }
     if (e.t === SHEEP) {
-      var wf = nearestEnt(e, function (o) { return o.t === WOLF || o.t === ORC; }, 8);
+      var wf = nearestEnt(e, function (o) { return o.t === WOLF || o.t === ORC || TD[o.t].mon; }, 8);
       if (wf) { e.mode = FLEE; e.target = wf; e.gt2 = 60; return; }
       var gi = e.y * W + e.x;
       if (g[gi] === GRASS && e.energy < 70 && rnd() < 0.6) { g[gi] = DIRT; e.energy = Math.min(100, e.energy + 30); }
@@ -625,14 +671,24 @@ function createTopSim(W, H, seedVal) {
     var td = TD[e.t], i = e.y * W + e.x, t;
     e.age++;
     if (e.age > td.life) { die(e, true, 'old'); return; }
-    e.energy -= (e.t === WOLF ? 0.006 : (td.civ ? 0.0028 : 0.003));
-    if (e.energy <= 0) { e.energy = 0; hurt(e, 0.03, 'hunger'); }
+    if (!td.mon) {
+      e.energy -= (e.t === WOLF ? 0.006 : (td.civ ? 0.0028 : 0.003));
+      if (e.energy <= 0) { e.energy = 0; hurt(e, 0.03, 'hunger'); }
+    }
+    var ph = (e.age + e.id) | 0;
+    if (e.hp < td.hp) { // okrevanje, krvavenje ranjencev
+      if (td.regen ? (ph % 40) === 0 : (e.mode !== CHASE && !td.mon && (ph % 180) === 0)) e.hp = Math.min(td.hp, e.hp + 1);
+      if (!td.mon && e.t !== FISH && e.hp < td.hp * 0.35 && (ph % 50) === 0) { var bi0 = e.y * W + e.x; if (g[bi0] === EMPTY || g[bi0] === DIRT || g[bi0] === GRASS) { g[bi0] = BLOOD; lf[bi0] = 0; ax[bi0] = 0; } }
+    }
+    if (e.infected && (ph % 45) === 0) { hurt(e, 1, 'infection'); if (e.dead) return; }
+    if (e.t === ZOMBIE && (ph % 64) === 0) { hurt(e, 0.5, 'rot'); if (e.dead) return; }
+    if (e.t === DEMON && rnd() < 0.0007 && !ov[e.y * W + e.x]) putOv(e.y * W + e.x, FIRE);
     if (e.cd > 0) e.cd--;
     t = g[i];
     if (e.t !== FISH) {
-      if (ov[i] === FIRE) e.burn = 100;
+      if (ov[i] === FIRE && !td.fire) e.burn = 100;
       if (e.burn > 0) { e.burn--; hurt(e, 0.22, 'fire'); if (e.dead) return; }
-      if (t === LAVA) { hurt(e, 6, 'lava'); if (e.dead) return; }
+      if (t === LAVA && !td.fire) { hurt(e, 6, 'lava'); if (e.dead) return; }
       if (t === ACID) hurt(e, 0.8, 'acid');
       if (t === VOID) { die(e, true, 'hole'); return; }
       if (t === WATER || t === SWATER) {
@@ -664,7 +720,7 @@ function createTopSim(W, H, seedVal) {
     // razmišljanje
     if (--e.tmr <= 0) { if (td.civ) thinkCiv(e); else thinkAnimal(e); }
     // gibanje
-    var sp = SPEED[e.t] * (e.mode === CHASE || e.mode === FLEE ? 1.5 : 1);
+    var sp = SPEED[e.t] * (e.mode === CHASE || e.mode === FLEE ? 1.5 : 1) * (e.hp < td.hp * 0.4 ? 0.7 : 1);
     if (e.t === FISH && e.mode === WALK) sp *= 0.8;
     e.mv += sp;
     while (e.mv >= 1) {
@@ -696,9 +752,11 @@ function createTopSim(W, H, seedVal) {
   }
   function stepEnts() {
     var L = S.ents;
+    var w = S.win;
     for (var k = L.length - 1; k >= 0; k--) {
       var e = L[k];
       if (e.dead) { L.splice(k, 1); continue; }
+      if (w && ((k + frame) & 3) !== 0 && S.far(e)) continue;
       stepEnt(e);
     }
   }

@@ -28,3 +28,11 @@ Igro lahko preizkusiš tudi v brskalniku: odpri `app/src/main/assets/www/index.h
 - Premikanje pogleda: povleci z dvema prstoma, ali tapni ✋ in vleci z enim prstom. Mini zemljevid zgoraj desno prikazuje cel svet; tapni ali vleci po njem za skok.
 - Generator map se prilagodi širini (več otokov, rek, vulkanov, jam, oaz in živali), simulacija poteka na celotnem svetu hkrati.
 - Število celic je omejeno glede na izbrano kakovost, da igra ostane tekoča.
+
+### Zoom, še večji svetovi, pošasti (novo)
+- **Zoom**: stisk dveh prstov ali gumba ＋/－ (levo zgoraj). Približano (×2, ×3) so celice večje; oddaljeno (1:2, 1:3) se več celic strne v eno točko, bitja in hiše pa se narišejo kot jasni markerji, da se vidijo tudi od daleč.
+- **Svetovi** do ~1,7 milijona celic (Majhen / Velik / Ogromen / Gigantski). Stranski pogled je zdaj tudi višji (več globine pod zemljo in več neba).
+- **Aktivno okno**: simulacija teče s polno hitrostjo okoli kamere (do ~120k celic), daleč od kamere pa počasneje (po trakovih, vsak 4. okvir), zato je igra tekoča tudi v velikem svetu.
+- **Globina**: v stranskem pogledu so trdne snovi globlje pod površjem temnejše, jame so svetlejše.
+- **Pošasti** (zavihek »Pošasti«): Zombi (okuži; okuženi po smrti vstanejo kot zombiji, zombiji počasi gnijejo), Troll (močan, odbije žrtve, se hitro regenerira), Demon (odporen na ogenj/lavo, žrtve zagori). Pošasti napadajo vse razen svoje vrste in rib, torej tudi druga drugo.
+- **Realističnejša bitja**: kritični zadetki, ranjenci šepajo in krvavijo, počasi okrevajo, okužba.
