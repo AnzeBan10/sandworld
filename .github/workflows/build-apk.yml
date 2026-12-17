@@ -30,6 +30,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build release APK
+        shell: bash
         run: gradle --no-daemon --stacktrace -Pvc=${{ github.run_number }} assembleRelease 2>&1 | tee build.log
 
       - name: Povzetek napake (če gradnja pade)
